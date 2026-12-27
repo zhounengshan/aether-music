@@ -1869,6 +1869,7 @@ function renderLyricsContainers() {
     });
   }
   scrollActiveLyrics(true);
+  requestAnimationFrame(() => scrollActiveLyrics(true));
 }
 
 function scrollActiveLyrics(instant = false) {
@@ -2331,7 +2332,11 @@ function setImmersiveMobileTab(tab) {
     track.style.transform = '';
   }
   $$('.immersive-mobile-switch .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.immTab === tab));
-  if (tab === 'lyrics') setTimeout(() => scrollActiveLyrics(true), 60);
+  if (tab === 'lyrics') {
+    scrollActiveLyrics(true);
+    setTimeout(() => scrollActiveLyrics(true), 120);
+    setTimeout(() => scrollActiveLyrics(true), 340);
+  }
 }
 
 function bindSeekBar(el) {

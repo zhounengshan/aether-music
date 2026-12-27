@@ -150,6 +150,10 @@ export class AudioEngine extends EventTarget {
     this.dispatchEvent(new Event('lyrics'));
     this.dispatchEvent(new Event('state'));
 
+    // Start loading lyrics & HD cover IMMEDIATELY in parallel with audio URL resolution!
+    this._loadLyricsFor(song, token);
+    this._loadCoverFor(song, token);
+
     const quality = explicitQuality || store.state.settings.quality || '320';
 
     try {
@@ -168,8 +172,9 @@ export class AudioEngine extends EventTarget {
       this.dispatchEvent(new Event('track'));
       this.dispatchEvent(new Event('state'));
 
-      // Load lyrics & HD cover concurrently without blocking audio start
-      this._loadLyricsFor(this.currentSong, token);
+      if (!this.lrcLines.length) {
+        this._loadLyricsFor(this.currentSong, token);
+      }
       this._loadCoverFor(this.currentSong, token);
     } catch (err) {
       if (token !== this._playToken) return;

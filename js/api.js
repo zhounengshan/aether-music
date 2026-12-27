@@ -788,6 +788,22 @@ export async function resolveLyric(song) {
     }
   }
 
+  // Universal direct-CORS lyric lookup fallback by song name + artist
+  if (!lrc && song.name) {
+    try {
+      const cleanName = String(song.name).replace(/[\(\[（【].*?[\)\]）】]/g, '').trim() || song.name;
+      const kw = [cleanName, song.artist].filter(Boolean).join(' ');
+      const found = await searchGdSingle({ source: 'netease', keyword: kw, page: 1, size: 5 });
+      const targetNorm = normText(cleanName);
+      const match =
+        found.list.find((s) => normText(s.name) === targetNorm) ||
+        found.list[0];
+      if (match) {
+        lrc = await fetchGdLyric(match);
+      }
+    } catch {}
+  }
+
   if (lrc) {
     cache[key] = { lrc, ts: Date.now() };
     writeCacheMap(LYRIC_CACHE_KEY, cache, 120);
