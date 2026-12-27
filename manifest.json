@@ -1,8 +1,9 @@
 {
-  "name": "AETHER SOUND · 极光无损音乐",
-  "short_name": "AetherSound",
-  "description": "个人赛博科技风无损音乐播放器 — 在线试听、实时同步歌词、收藏歌单、曲库管理与无损下载",
+  "name": "随我听 · 无损音乐空间",
+  "short_name": "随我听",
+  "description": "随我听 — 极简科技风个人无损音乐播放器，支持分类歌单、在线无损试听、实时同步歌词、收藏管理与下载",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#06080f",
   "theme_color": "#06080f",

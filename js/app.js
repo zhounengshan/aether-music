@@ -53,25 +53,99 @@ const ICONS = {
   down: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>`,
 };
 
-const QUICK_PICKS = [
-  '陈奕迅',
-  '林俊杰',
-  '周深',
-  '邓紫棋',
-  '五月天',
-  '毛不易',
-  '陶喆',
-  '王菲',
-  '告五人',
-  '粤语经典',
-  '纯音乐',
-  '赛博朋克',
+const MUSIC_CATEGORIES = [
+  {
+    id: 'classic',
+    title: '经典老歌',
+    kicker: 'CLASSICS',
+    desc: '80/90 怀旧金曲 · 岁月留声',
+    query: '经典老歌',
+    subTags: ['经典老歌', '粤语经典', 'Beyond', '张国荣', '邓丽君', '张学友', '刘德华'],
+    grad: 'linear-gradient(135deg, #92400e 0%, #b45309 42%, #312e81 100%)',
+  },
+  {
+    id: 'red',
+    title: '红歌精选',
+    kicker: 'ANTHEMS',
+    desc: '时代旋律 · 热血豪情传唱',
+    query: '红歌',
+    subTags: ['红歌', '我和我的祖国', '歌唱祖国', '东方红', '军歌', '经典革命歌曲'],
+    grad: 'linear-gradient(135deg, #991b1b 0%, #dc2626 48%, #7c2d12 100%)',
+  },
+  {
+    id: 'pop',
+    title: '流行音乐',
+    kicker: 'POP HITS',
+    desc: '华语热歌 · 人气榜单新声',
+    query: '流行热歌',
+    subTags: ['流行热歌', '陈奕迅', '林俊杰', '周深', '邓紫棋', '薛之谦', '五月天'],
+    grad: 'linear-gradient(135deg, #0284c7 0%, #2563eb 52%, #4f46e5 100%)',
+  },
+  {
+    id: 'dj',
+    title: 'DJ 热曲',
+    kicker: 'CYBER DJ',
+    desc: '车载低音 · 劲爆电音狂欢',
+    query: 'DJ舞曲',
+    subTags: ['DJ舞曲', '车载DJ', '电音热曲', '夜店DJ', '慢摇DJ', '凤凰传奇 DJ'],
+    grad: 'linear-gradient(135deg, #7e22ce 0%, #c026d3 52%, #e11d48 100%)',
+  },
+  {
+    id: 'ost',
+    title: '影视金曲',
+    kicker: 'CINEMA OST',
+    desc: '电影剧集原声 · 听见画面',
+    query: '影视金曲',
+    subTags: ['影视金曲', '电视剧主题曲', '电影插曲', '仙剑奇侠传', '大话西游', '古风影视'],
+    grad: 'linear-gradient(135deg, #0f766e 0%, #0e7490 48%, #1e1b4b 100%)',
+  },
+  {
+    id: 'signature',
+    title: '一人一首成名曲',
+    kicker: 'LEGENDARY',
+    desc: '前奏一响封神 · 时代代表作',
+    query: '一人一首成名曲',
+    subTags: ['一人一首成名曲', '华语经典代表作', '封神金曲', 'KTV必点金曲', '刀郎', '伍佰'],
+    grad: 'linear-gradient(135deg, #be123c 0%, #9333ea 54%, #1d4ed8 100%)',
+  },
+  {
+    id: 'folk',
+    title: '治愈民谣',
+    kicker: 'INDIE FOLK',
+    desc: '深夜故事 · 吉他清唱治愈',
+    query: '民谣',
+    subTags: ['民谣', '毛不易', '赵雷', '李健', '朴树', '房东的猫'],
+    grad: 'linear-gradient(135deg, #047857 0%, #0f766e 50%, #1e293b 100%)',
+  },
+  {
+    id: 'ambient',
+    title: '纯音乐 · 轻音',
+    kicker: 'HI-RES',
+    desc: '钢琴古筝 · 专注助眠无损',
+    query: '纯音乐',
+    subTags: ['纯音乐', '钢琴曲', '班得瑞', '古筝纯音乐', '久石让', '轻音乐'],
+    grad: 'linear-gradient(135deg, #155e75 0%, #1d4ed8 55%, #312e81 100%)',
+  },
+];
+
+const TRENDING_ARTISTS = [
+  { name: '陈奕迅', tag: '粤语流行', grad: 'linear-gradient(135deg,#00c6ff,#0072ff)' },
+  { name: '林俊杰', tag: '行走CD', grad: 'linear-gradient(135deg,#7f00ff,#e100ff)' },
+  { name: '周深', tag: '天籁OST', grad: 'linear-gradient(135deg,#06b6d4,#6366f1)' },
+  { name: '邓紫棋', tag: '巨肺唱将', grad: 'linear-gradient(135deg,#f43f5e,#f97316)' },
+  { name: '刀郎', tag: '情怀金曲', grad: 'linear-gradient(135deg,#d97706,#991b1b)' },
+  { name: '凤凰传奇', tag: '国民热曲', grad: 'linear-gradient(135deg,#ec4899,#8b5cf6)' },
+  { name: 'Beyond', tag: '摇滚传奇', grad: 'linear-gradient(135deg,#ef4444,#4338ca)' },
+  { name: '毛不易', tag: '走心民谣', grad: 'linear-gradient(135deg,#10b981,#0284c7)' },
+  { name: '五月天', tag: '青春摇滚', grad: 'linear-gradient(135deg,#3b82f6,#06b6d4)' },
+  { name: '王菲', tag: '空灵天后', grad: 'linear-gradient(135deg,#a855f7,#ec4899)' },
 ];
 
 // --- UI State ---
 const ui = {
   view: 'discover', // 'discover' | 'favorites' | 'playlist' | 'playlists-hub' | 'manager' | 'queue' | 'settings'
   playlistId: null,
+  activeCategory: null, // MUSIC_CATEGORIES item when browsing a category channel
   searchQuery: '',
   searchType: 'search', // 'search' | 'album' | 'playlist' | 'song'
   searchTargetId: '',
@@ -168,6 +242,7 @@ function closeModal() {
 async function checkProxyHealth(silent = true) {
   const badge = $('#proxyStatusBadge');
   const text = $('#proxyStatusText');
+  const mobPill = $('#mobileStatusPill');
   const res = await pingProxy();
   ui.proxyStatus = { checked: true, ...res };
   badge.classList.remove('online', 'offline');
@@ -180,13 +255,15 @@ async function checkProxyHealth(silent = true) {
       'cloudflare-worker': 'CF WORKER',
     };
     text.textContent = `${labelMap[res.provider] || 'PROXY'} ONLINE`;
+    if (mobPill) mobPill.textContent = '无损音源在线';
     if (!silent) toast(`代理连接正常 (${res.provider})`, 'success');
   } else {
     badge.classList.add('offline');
     text.textContent = '未连接代理 · 点击设置';
+    if (mobPill) mobPill.textContent = '需配置代理';
     if (!silent) toast('未能连接到代理接口，请在“引擎与云同步”查看配置说明', 'error');
   }
-  if (ui.view === 'settings') renderView();
+  if (ui.view === 'settings' || ui.view === 'discover') renderView();
 }
 
 // --- Navigation & Sidebar ---
@@ -243,6 +320,28 @@ function renderSidebar() {
   });
 }
 
+function goHome() {
+  ui.activeCategory = null;
+  ui.searchQuery = '';
+  ui.searchResults = [];
+  ui.searchError = '';
+  ui.searchCollectionInfo = null;
+  $('#searchInput').value = '';
+  $('#clearSearchBtn').classList.add('hidden');
+  navigate('discover');
+}
+
+async function openCategoryChannel(catId, subQuery = null) {
+  const cat = MUSIC_CATEGORIES.find((c) => c.id === catId);
+  if (!cat) return;
+  ui.activeCategory = cat;
+  await executeSearch(subQuery || cat.query, {
+    platform: 'kuwo',
+    keepCategory: true,
+    skipHistory: true,
+  });
+}
+
 // --- Search & Link Parsing ---
 async function executeSearch(rawInput, opts = {}) {
   const input = String(rawInput ?? $('#searchInput').value).trim();
@@ -251,9 +350,15 @@ async function executeSearch(rawInput, opts = {}) {
     return;
   }
 
+  if (!opts.keepCategory) {
+    ui.activeCategory = null;
+  }
+
   const platform = opts.platform || $('#platformSelect').value || 'kuwo';
-  $('#searchInput').value = input;
-  $('#clearSearchBtn').classList.toggle('hidden', !input);
+  if (!opts.keepCategory) {
+    $('#searchInput').value = input;
+    $('#clearSearchBtn').classList.toggle('hidden', !input);
+  }
 
   const parsedLink = !platform.startsWith('myhkw:') ? parseMusicLink(input) : null;
   ui.searchPlatform = parsedLink ? parsedLink.platform : platform;
@@ -268,7 +373,7 @@ async function executeSearch(rawInput, opts = {}) {
   ui.searchError = '';
   ui.searchLoading = true;
 
-  if (ui.searchType === 'search') store.addSearchHistory(input);
+  if (ui.searchType === 'search' && !opts.skipHistory) store.addSearchHistory(input);
   if (ui.view !== 'discover') navigate('discover');
   else renderView();
 
@@ -474,10 +579,12 @@ function renderDiscoverView(root) {
   const proxyBanner =
     ui.proxyStatus.checked && !ui.proxyStatus.ok
       ? `<div class="deploy-tip-box">
-          <strong>⚡ 检测到当前为纯静态环境（未检测到 <code>/api/proxy</code>）：</strong><br/>
-          如需直接搜索在线无损音乐，请将本项目一键导入 <strong>Vercel</strong>（免费、用 GitHub 登录即自动生效）或在
-          <button class="track-link" style="color:var(--cyan);font-weight:700" id="btnGoSettingsFromBanner">设置与云同步</button>
-          中填入你的免费 Cloudflare Worker 代理地址。本地运行请执行 <code>python3 dev_server.py</code>。
+          <strong>⚡ 当前为纯静态托管，未检测到在线音源代理：</strong><br/>
+          点击
+          <a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fzhounengshan%2Faether-music" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-weight:700">Vercel 一键免费部署</a>
+          即可自动启用全功能无损音源，或在
+          <button class="track-link" style="color:var(--cyan);font-weight:700" id="btnGoSettingsFromBanner">设置</button>
+          中填入你的 Cloudflare Worker 代理地址。
         </div>`
       : '';
 
@@ -485,27 +592,51 @@ function renderDiscoverView(root) {
     root.innerHTML = `
       ${proxyBanner}
       <section class="cyber-hero">
-        <div class="cyber-hero-kicker">AETHER SONIC ENGINE // ZERO-SERVER LOSSLESS AUDIO</div>
-        <h1>你的专属科技感无损音乐空间</h1>
-        <p>直连高解析 FLAC / 320K 音源，支持实时同步滚动歌词、收藏歌单、曲库批量管理、本地无损导入与 GitHub 云同步。</p>
-        <div class="chip-row" id="quickPickRow">
-          ${QUICK_PICKS.map((q) => `<button class="chip-btn" data-q="${esc(q)}">${esc(q)}</button>`).join('')}
+        <div class="cyber-hero-kicker">随我听 · SUIWOTING // HI-RES LOSSLESS</div>
+        <h1>随心所听，自由无损声场</h1>
+        <p>精选经典老歌、红歌、流行、DJ热曲、影视金曲与成名代表作，全端同步滚动歌词与无损下载。</p>
+      </section>
+
+      <section class="section-card">
+        <div class="section-header">
+          <h3 class="section-title">精选音乐频道 <span class="count-pill">${MUSIC_CATEGORIES.length} 大分类</span></h3>
+          <span class="time-mono">TAP TO LISTEN</span>
+        </div>
+        <div class="category-grid" id="categoryGrid">
+          ${MUSIC_CATEGORIES.map(
+            (cat) => `
+            <button class="category-card" data-cat-id="${esc(cat.id)}" style="--cat-grad:${cat.grad}">
+              <div class="cat-top">
+                <span class="cat-kicker">${esc(cat.kicker)}</span>
+                <span class="cat-play-pill">${ICONS.play}</span>
+              </div>
+              <div class="cat-bottom">
+                <div class="cat-title">${esc(cat.title)}</div>
+                <div class="cat-desc truncate">${esc(cat.desc)}</div>
+              </div>
+            </button>`
+          ).join('')}
         </div>
       </section>
 
-      ${
-        store.state.searchHistory.length
-          ? `<section class="section-card">
-              <div class="section-header">
-                <h3 class="section-title">最近搜索</h3>
-                <button class="btn btn-ghost btn-sm" id="btnClearHistory">清空历史</button>
-              </div>
-              <div class="chip-row" id="historyChipRow">
-                ${store.state.searchHistory.map((q) => `<button class="chip-btn" data-q="${esc(q)}">${esc(q)}</button>`).join('')}
-              </div>
-            </section>`
-          : ''
-      }
+      <section class="section-card">
+        <div class="section-header">
+          <h3 class="section-title">热门歌手雷达</h3>
+          <span class="time-mono">左右滑动</span>
+        </div>
+        <div class="artist-rail" id="artistRail">
+          ${TRENDING_ARTISTS.map(
+            (a) => `
+            <button class="artist-pill-card" data-q="${esc(a.name)}">
+              <span class="artist-avatar" style="--av-grad:${a.grad}">${esc(a.name.slice(0, 1))}</span>
+              <span class="artist-pill-meta">
+                <span class="artist-pill-name">${esc(a.name)}</span>
+                <span class="artist-pill-tag">${esc(a.tag)}</span>
+              </span>
+            </button>`
+          ).join('')}
+        </div>
+      </section>
 
       ${
         store.state.history.length
@@ -516,16 +647,27 @@ function renderDiscoverView(root) {
               </div>
               <div id="recentTracksMount"></div>
             </section>`
-          : `<section class="section-card">
-              <div class="empty-state">
-                <h3>开启你的第一首无损音乐</h3>
-                <p>点击上方热门歌手标签，或在顶部搜索框输入歌名 / 粘贴酷我专辑歌单链接</p>
-                <button class="btn btn-neon" id="btnQuickDemoSearch">立即探索 · 陈奕迅无损热歌</button>
+          : ''
+      }
+
+      ${
+        store.state.searchHistory.length
+          ? `<section class="section-card">
+              <div class="section-header">
+                <h3 class="section-title">搜索历史</h3>
+                <button class="btn btn-ghost btn-sm" id="btnClearHistory">清空</button>
+              </div>
+              <div class="chip-row" id="historyChipRow">
+                ${store.state.searchHistory.map((q) => `<button class="chip-btn" data-q="${esc(q)}">${esc(q)}</button>`).join('')}
               </div>
             </section>`
+          : ''
       }
     `;
 
+    root.querySelectorAll('[data-cat-id]').forEach((card) => {
+      card.addEventListener('click', () => openCategoryChannel(card.dataset.catId));
+    });
     root.querySelectorAll('[data-q]').forEach((btn) => {
       btn.addEventListener('click', () => executeSearch(btn.dataset.q));
     });
@@ -533,12 +675,11 @@ function renderDiscoverView(root) {
       store.clearSearchHistory();
       renderView();
     });
-    $('#btnQuickDemoSearch')?.addEventListener('click', () => executeSearch('陈奕迅'));
     $('#btnGoSettingsFromBanner')?.addEventListener('click', () => navigate('settings'));
 
     const recentMount = $('#recentTracksMount');
     if (recentMount) {
-      const recent = store.state.history.slice(0, 12);
+      const recent = store.state.history.slice(0, 10);
       recentMount.innerHTML = renderTrackListHTML(recent, { listContextId: 'recent' });
       bindTrackListEvents(recentMount, recent);
       $('#btnPlayRecentAll')?.addEventListener('click', () => {
@@ -548,37 +689,61 @@ function renderDiscoverView(root) {
     return;
   }
 
-  // Search Results View
+  // Category Channel or Search Results View
   const col = ui.searchCollectionInfo;
+  const cat = ui.activeCategory;
   root.innerHTML = `
     ${proxyBanner}
     <div class="chip-row">
-      <button class="chip-btn" id="btnBackDiscover">← 返回发现页</button>
-      ${QUICK_PICKS.slice(0, 7).map((q) => `<button class="chip-btn ${ui.searchQuery === q ? 'active' : ''}" data-q="${esc(q)}">${esc(q)}</button>`).join('')}
+      <button class="chip-btn" id="btnBackDiscover">← 返回音乐首页</button>
+      ${
+        cat
+          ? cat.subTags
+              .map(
+                (tag) =>
+                  `<button class="chip-btn ${ui.searchQuery === tag ? 'active' : ''}" data-cat-tag="${esc(tag)}">${esc(tag)}</button>`
+              )
+              .join('')
+          : MUSIC_CATEGORIES.slice(0, 6)
+              .map((c) => `<button class="chip-btn" data-cat-jump="${esc(c.id)}">${esc(c.title)}</button>`)
+              .join('')
+      }
     </div>
 
     ${
-      col
-        ? `<section class="collection-hero">
-            <img class="collection-cover" src="${esc(normalizeCover(col.pic_url, true))}" onerror="this.src='${DEFAULT_COVER_SVG}'" alt="" />
-            <div class="collection-meta">
-              <span class="tele-pill">${ui.searchType === 'album' ? 'ALBUM // 专辑' : 'PLAYLIST // 歌单'}</span>
-              <h2>${esc(col.name || ui.searchQuery)}</h2>
-              <p>${esc(String(col.description || '').replace(/<[^>]+>/g, ' ').trim() || '来自开放音乐资源解析')}</p>
-              <div class="collection-actions">
-                <button class="btn btn-primary" id="btnPlayResultsAll">全部播放</button>
-                <button class="btn btn-ghost" id="btnSaveResultsToPl">全部收入歌单</button>
+      cat
+        ? `<section class="channel-hero" style="--cat-grad:${cat.grad}">
+            <div class="channel-hero-inner">
+              <span class="cat-kicker" style="align-self:flex-start">${esc(cat.kicker)} // 随我听精选频道</span>
+              <h2>${esc(cat.title)}</h2>
+              <p>${esc(cat.desc)} · 当前关键词「${esc(ui.searchQuery)}」</p>
+              <div class="collection-actions" style="margin-top:4px">
+                <button class="btn btn-primary" id="btnPlayResultsAll" ${!ui.searchResults.length ? 'disabled' : ''}>一键全部播放</button>
+                <button class="btn btn-ghost" id="btnSaveResultsToPl" ${!ui.searchResults.length ? 'disabled' : ''}>全部收入歌单</button>
               </div>
             </div>
           </section>`
-        : ''
+        : col
+          ? `<section class="collection-hero">
+              <img class="collection-cover" src="${esc(normalizeCover(col.pic_url, true))}" onerror="this.src='${DEFAULT_COVER_SVG}'" alt="" />
+              <div class="collection-meta">
+                <span class="tele-pill">${ui.searchType === 'album' ? 'ALBUM // 专辑' : 'PLAYLIST // 歌单'}</span>
+                <h2>${esc(col.name || ui.searchQuery)}</h2>
+                <p>${esc(String(col.description || '').replace(/<[^>]+>/g, ' ').trim() || '来自开放音乐资源解析')}</p>
+                <div class="collection-actions">
+                  <button class="btn btn-primary" id="btnPlayResultsAll">全部播放</button>
+                  <button class="btn btn-ghost" id="btnSaveResultsToPl">全部收入歌单</button>
+                </div>
+              </div>
+            </section>`
+          : ''
     }
 
     <section class="section-card">
       <div class="section-header">
         <h3 class="section-title">
-          ${ui.searchType === 'search' ? `搜索「${esc(ui.searchQuery)}」` : '解析结果'}
-          ${ui.searchTotal !== null ? `<span class="count-pill">${ui.searchTotal} 条</span>` : ''}
+          ${cat ? `${esc(cat.title)} · ${esc(ui.searchQuery)}` : ui.searchType === 'search' ? `搜索「${esc(ui.searchQuery)}」` : '解析结果'}
+          ${ui.searchTotal !== null ? `<span class="count-pill">${ui.searchTotal} 首</span>` : ''}
         </h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${
@@ -619,17 +784,12 @@ function renderDiscoverView(root) {
     </section>
   `;
 
-  $('#btnBackDiscover')?.addEventListener('click', () => {
-    ui.searchQuery = '';
-    ui.searchResults = [];
-    ui.searchError = '';
-    ui.searchCollectionInfo = null;
-    $('#searchInput').value = '';
-    $('#clearSearchBtn').classList.add('hidden');
-    renderView();
+  $('#btnBackDiscover')?.addEventListener('click', goHome);
+  root.querySelectorAll('[data-cat-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => openCategoryChannel(cat.id, btn.dataset.catTag));
   });
-  root.querySelectorAll('[data-q]').forEach((btn) => {
-    btn.addEventListener('click', () => executeSearch(btn.dataset.q));
+  root.querySelectorAll('[data-cat-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => openCategoryChannel(btn.dataset.catJump));
   });
   $('#btnRetrySearch')?.addEventListener('click', () => fetchSearchPage(1));
   $('#btnOpenSettingsErr')?.addEventListener('click', () => navigate('settings'));
@@ -1584,6 +1744,10 @@ function scrollActiveLyrics(instant = false) {
 
   const lineText = player.currentLyricText;
   $('#dockLiveLyric').textContent = lineText ? `♪ ${lineText}` : '';
+  const immPreview = $('#immMiniLyricPreview');
+  if (immPreview) {
+    immPreview.textContent = lineText ? `♪ ${lineText}` : '轻点唱片查看全屏滚动歌词';
+  }
   if (player.currentSong) {
     $('#miniLyric').textContent = lineText || `${player.currentSong.artist || '未知歌手'} · 同步歌词`;
   }
@@ -1609,16 +1773,16 @@ function updatePlayerTrackUI() {
   setImg($('#immCover'), coverHi);
   $('#immersiveBackdrop').style.backgroundImage = song && coverHi.startsWith('http') ? `url("${coverHi}")` : 'none';
 
-  const title = song?.name || '未选择曲目';
-  const artist = song?.artist || 'AETHER SOUND';
+  const title = song?.name || '随我听 · 未选择曲目';
+  const artist = song?.artist || '随我听 HI-RES';
   $('#dockTitle').textContent = title;
   $('#dockArtist').textContent = artist;
-  $('#miniTitle').textContent = title;
-  $('#railTitle').textContent = song ? title : '等待音频接入';
-  $('#railArtist').textContent = song ? artist : '搜索或选择曲目开始播放';
-  $('#immTitle').textContent = title;
+  $('#miniTitle').textContent = song ? song.name : '随我听 · 无损音乐';
+  $('#railTitle').textContent = song ? song.name : '随我听 · 等待播放';
+  $('#railArtist').textContent = song ? artist : '选择分类或搜索歌曲开始畅听';
+  $('#immTitle').textContent = song ? song.name : '等待播放';
   $('#immArtist').textContent = artist;
-  $('#immHeaderTitle').textContent = `${title} - ${artist}`;
+  $('#immHeaderTitle').textContent = song ? `${song.name} - ${artist}` : '随我听';
   $('#immAlbumPill').textContent = song?.album_name || '无损声场';
 
   const meta = player.currentMeta;
@@ -1658,6 +1822,7 @@ function updatePlayerStateUI() {
   });
   $('#railDisc').classList.toggle('spinning', playing);
   $('#immDisc').classList.toggle('spinning', playing);
+  $('#miniCoverRing')?.classList.toggle('spinning', playing);
 
   // Play mode icon
   const mode = store.state.settings.playMode || 'list';
@@ -1775,14 +1940,30 @@ function init() {
 
   // Navigation clicks
   $$('.sidebar .nav-item[data-view]').forEach((btn) => {
-    btn.addEventListener('click', () => navigate(btn.dataset.view));
+    btn.addEventListener('click', () => {
+      if (btn.dataset.view === 'discover') goHome();
+      else navigate(btn.dataset.view);
+    });
   });
   $$('.mobile-tab').forEach((btn) => {
-    btn.addEventListener('click', () => navigate(btn.dataset.view));
+    btn.addEventListener('click', () => {
+      if (btn.dataset.view === 'discover' && ui.view === 'discover' && (ui.searchQuery || ui.activeCategory)) {
+        goHome();
+      } else {
+        navigate(btn.dataset.view);
+      }
+    });
   });
-  $('#proxyStatusBadge').addEventListener('click', () => navigate('settings'));
+  $('#desktopBrandHome')?.addEventListener('click', goHome);
+  $('#mobileBrandHome')?.addEventListener('click', goHome);
+  $('#proxyStatusBadge').addEventListener('click', (e) => {
+    e.stopPropagation();
+    navigate('settings');
+  });
   $('#btnNewPlaylistSidebar').addEventListener('click', () => openCreatePlaylistModal());
   $('#btnImportLocalQuick').addEventListener('click', () => $('#localAudioInput').click());
+  $('#btnMobileImport')?.addEventListener('click', () => $('#localAudioInput').click());
+  $('#btnMobileQueue')?.addEventListener('click', () => navigate('queue'));
   $('#btnToggleLyricPanel').addEventListener('click', () => {
     $('#appShell').classList.toggle('lyrics-collapsed');
   });
@@ -1860,6 +2041,43 @@ function init() {
   $('#immDiscWrap').addEventListener('click', () => {
     if (window.innerWidth <= 820) setImmersiveMobileTab('lyrics');
   });
+  $('#immMiniLyricPreview')?.addEventListener('click', () => setImmersiveMobileTab('lyrics'));
+
+  // Mobile native swipe-down gesture to dismiss Fullscreen Player Sheet
+  (() => {
+    const stage = $('#immersiveStage');
+    const header = stage.querySelector('.immersive-header');
+    let startY = 0;
+    let deltaY = 0;
+    let tracking = false;
+    const onStart = (e) => {
+      if (window.innerWidth > 820) return;
+      if (e.target.closest('.lyrics-viewport') && $('#immLyricsViewport').scrollTop > 2) return;
+      if (e.target.closest('.imm-seek-track')) return;
+      startY = e.touches[0].clientY;
+      deltaY = 0;
+      tracking = true;
+      stage.style.transition = 'none';
+    };
+    const onMove = (e) => {
+      if (!tracking) return;
+      deltaY = e.touches[0].clientY - startY;
+      if (deltaY > 0) {
+        stage.style.transform = `translateY(${deltaY}px)`;
+      }
+    };
+    const onEnd = () => {
+      if (!tracking) return;
+      tracking = false;
+      stage.style.transition = '';
+      stage.style.transform = '';
+      if (deltaY > 110) closeImmersive();
+    };
+    header?.addEventListener('touchstart', onStart, { passive: true });
+    $('#immVisualPane')?.addEventListener('touchstart', onStart, { passive: true });
+    stage.addEventListener('touchmove', onMove, { passive: true });
+    stage.addEventListener('touchend', onEnd);
+  })();
 
   // Lyric tools
   [$('#btnOffsetMinus'), $('#btnImmOffsetMinus')].forEach((b) => b.addEventListener('click', () => player.adjustLyricOffset(-0.5)));

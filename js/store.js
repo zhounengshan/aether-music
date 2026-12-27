@@ -398,7 +398,7 @@ class Store {
     };
 
     const payload = {
-      description: 'Aether Sound Personal Music Library Sync',
+      description: '随我听 (SuiWoTing) 个人无损曲库云同步',
       public: false,
       files: { [GIST_FILENAME]: { content } },
     };
