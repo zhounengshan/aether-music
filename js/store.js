@@ -17,10 +17,13 @@ function defaultState() {
     settings: {
       proxyUrl: '',
       quality: '320', // 'flac' | '320' | '128'
-      platform: 'kuwo',
+      platform: 'auto',
       playMode: 'list', // 'list' | 'one' | 'shuffle'
       volume: 0.85,
       visualizer: true,
+      lyricColor: '#00f0ff',
+      lyricSize: 1.0,
+      floatingLyric: false,
       gistToken: '',
       gistId: '',
       lastSyncAt: null,
@@ -34,10 +37,16 @@ function loadState() {
     if (!raw) return defaultState();
     const parsed = JSON.parse(raw);
     const base = defaultState();
+    const mergedSettings = { ...base.settings, ...(parsed.settings || {}) };
+    // Auto-upgrade legacy default 'kuwo' to smart aggregated 'auto' once
+    if (!parsed._migratedAutoSource && mergedSettings.platform === 'kuwo') {
+      mergedSettings.platform = 'auto';
+    }
     return {
       ...base,
       ...parsed,
-      settings: { ...base.settings, ...(parsed.settings || {}) },
+      _migratedAutoSource: true,
+      settings: mergedSettings,
       library: parsed.library && typeof parsed.library === 'object' ? parsed.library : {},
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
       playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],

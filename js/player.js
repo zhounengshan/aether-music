@@ -1,6 +1,6 @@
 // Aether Sound — Audio Engine, Media Session & Cyber Spectrum Visualizer
 
-import { getSongKey, normalizeCover, resolveLyric, resolvePlayUrl } from './api.js';
+import { findPlayableFailover, getSongKey, getSourceLabel, normalizeCover, resolveLyric, resolvePlayUrl } from './api.js';
 import { findActiveLyricIndex, parseLrc } from './lyrics.js';
 import { store } from './store.js';
 
@@ -19,7 +19,9 @@ export class AudioEngine extends EventTarget {
     this.lyricOffset = 0;
     this.loading = false;
     this._playToken = 0;
-    this._retriedCurrent = false;
+    this._triedSources = new Set();
+    this._failoverAttempts = 0;
+    this._activePlaybackSong = null;
 
     // Visualizer state
     this._canvases = new Set();
@@ -66,23 +68,12 @@ export class AudioEngine extends EventTarget {
       }
     });
     a.addEventListener('error', async () => {
-      if (!this.currentSong || this.currentSong.localUrl || this._retriedCurrent) {
+      if (!this.currentSong || this.currentSong.localUrl) {
         this.loading = false;
-        this.dispatchEvent(new CustomEvent('error', { detail: '音频加载失败，可尝试切换音质或音源' }));
+        this.dispatchEvent(new CustomEvent('error', { detail: '本地音频格式不受当前浏览器支持' }));
         return;
       }
-      // Auto-retry once with fresh URL & fallback to 320k MP3 if FLAC failed
-      this._retriedCurrent = true;
-      try {
-        const fallbackQuality = this.currentMeta?.format === 'flac' ? '320' : store.state.settings.quality;
-        const resolved = await resolvePlayUrl(this.currentSong, fallbackQuality, true);
-        this.currentMeta = resolved;
-        this.audio.src = resolved.url;
-        await this.audio.play();
-      } catch (err) {
-        this.loading = false;
-        this.dispatchEvent(new CustomEvent('error', { detail: err.message || '播放失败' }));
-      }
+      await this._attemptFailover(this._playToken, '音频加载失败');
     });
   }
 
@@ -129,7 +120,9 @@ export class AudioEngine extends EventTarget {
     }
 
     const token = ++this._playToken;
-    this._retriedCurrent = false;
+    this._triedSources = new Set();
+    this._failoverAttempts = 0;
+    this._activePlaybackSong = song;
     this.loading = true;
     this.lyricOffset = 0;
 
@@ -164,6 +157,7 @@ export class AudioEngine extends EventTarget {
       if (token !== this._playToken) return;
 
       this.currentSong = resolved.freshSong || song;
+      this._activePlaybackSong = this.currentSong;
       this.currentMeta = resolved;
       this._updateMediaSessionMetadata(this.currentSong);
       store.recordPlay(this.currentSong);
@@ -178,9 +172,82 @@ export class AudioEngine extends EventTarget {
       this._loadLyricsFor(this.currentSong, token);
     } catch (err) {
       if (token !== this._playToken) return;
+      await this._attemptFailover(token, err.message || '当前音源不可用');
+    }
+  }
+
+  async _attemptFailover(token, reason = '') {
+    if (token !== this._playToken || !this.currentSong) return;
+    if (this._failoverAttempts >= 4) {
       this.loading = false;
       this.dispatchEvent(new Event('state'));
-      this.dispatchEvent(new CustomEvent('error', { detail: err.message || '无法播放该歌曲' }));
+      this.dispatchEvent(new CustomEvent('error', { detail: '已尝试所有可用曲源，该歌曲暂无法播放' }));
+      return;
+    }
+
+    this._failoverAttempts += 1;
+    this.loading = true;
+    this.dispatchEvent(new Event('state'));
+
+    // Step 1: If FLAC stream failed on current source (common on Safari/mobile), downgrade to 320K MP3 on same source first
+    if (this._failoverAttempts === 1 && this.currentMeta?.format === 'flac') {
+      try {
+        this.dispatchEvent(new CustomEvent('failover', { detail: '无损流暂不支持，自动切换 320K 高品质...' }));
+        const resolved = await resolvePlayUrl(this._activePlaybackSong || this.currentSong, '320', true);
+        if (token !== this._playToken) return;
+        this.currentMeta = resolved;
+        this.audio.src = resolved.url;
+        await this.audio.play();
+        this.loading = false;
+        this.dispatchEvent(new Event('track'));
+        this.dispatchEvent(new Event('state'));
+        return;
+      } catch {
+        // Proceed to cross-source failover below
+      }
+    }
+
+    // Step 2: Cross-source automatic switch (kuwo <-> myhkw:wy <-> myhkw:kw <-> alternate edition)
+    try {
+      this.dispatchEvent(new CustomEvent('failover', { detail: `${reason ? '当前曲源不可播，' : ''}正在自动切换可用曲源...` }));
+      const switched = await findPlayableFailover(
+        this._activePlaybackSong || this.currentSong,
+        this._triedSources,
+        store.state.settings.quality || '320'
+      );
+      if (token !== this._playToken) return;
+
+      const altSong = switched.freshSong;
+      this._activePlaybackSong = altSong;
+      // Preserve clean cover & metadata if original had better ones
+      this.currentSong = {
+        ...altSong,
+        pic_url: altSong.pic_url || this.currentSong.pic_url,
+        album_name: altSong.album_name || this.currentSong.album_name,
+      };
+      this.currentMeta = switched;
+      this._updateMediaSessionMetadata(this.currentSong);
+      store.recordPlay(this.currentSong);
+
+      this.audio.src = switched.url;
+      await this.audio.play();
+      this.loading = false;
+      this.dispatchEvent(new Event('track'));
+      this.dispatchEvent(new Event('state'));
+      this.dispatchEvent(
+        new CustomEvent('failover', {
+          detail: `已自动切换至可用线路：${switched.sourceLabel || getSourceLabel(altSong)}`,
+        })
+      );
+
+      if (!this.lrcLines.length) {
+        this._loadLyricsFor(this.currentSong, token);
+      }
+    } catch (err) {
+      if (token !== this._playToken) return;
+      this.loading = false;
+      this.dispatchEvent(new Event('state'));
+      this.dispatchEvent(new CustomEvent('error', { detail: err.message || '暂无可播放的曲源' }));
     }
   }
 

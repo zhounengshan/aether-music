@@ -1,4 +1,4 @@
-// Aether Sound — Main UI Controller & Views
+// 随我听 — Main UI Controller & Views
 
 import {
   buildProxyDownloadUrl,
@@ -10,6 +10,7 @@ import {
   formatSongFilename,
   getQuarkShare,
   getSongKey,
+  getSourceLabel,
   normalizeCover,
   parseMusicLink,
   pingProxy,
@@ -18,9 +19,12 @@ import {
   resolvePlayUrl,
   searchSongs,
 } from './api.js';
+import { DesktopLyricsController, hexToRgba, LYRIC_COLOR_PRESETS } from './desktop-lyrics.js';
 import { downloadLrcFile } from './lyrics.js';
 import { player } from './player.js';
 import { store } from './store.js';
+
+let desktopLyrics = null;
 
 // --- Crisp Inline SVG Icon Library ---
 const ICONS = {
@@ -36,6 +40,7 @@ const ICONS = {
   lyrics: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h12"/><path d="M4 12h8"/><path d="M4 18h10"/><circle cx="18" cy="16" r="2.5"/><path d="M20.5 16V8l-4 1"/></svg>`,
   expand: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
   chevronDown: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+  chevronLeft: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>`,
   play: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
   pause: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
   prev: `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="5" width="2.5" height="14" rx="1"/></svg>`,
@@ -149,7 +154,7 @@ const ui = {
   searchQuery: '',
   searchType: 'search', // 'search' | 'album' | 'playlist' | 'song'
   searchTargetId: '',
-  searchPlatform: store.state.settings.platform || 'kuwo',
+  searchPlatform: store.state.settings.platform || 'auto',
   searchResults: [],
   searchTotal: null,
   searchPage: 1,
@@ -266,12 +271,95 @@ async function checkProxyHealth(silent = true) {
   if (ui.view === 'settings' || ui.view === 'discover') renderView();
 }
 
+// --- In-App Navigation History & Back Button ---
+const navStack = [];
+
+function snapshotRoute() {
+  return {
+    view: ui.view,
+    playlistId: ui.playlistId,
+    activeCategoryId: ui.activeCategory?.id || null,
+    searchQuery: ui.searchQuery,
+    searchType: ui.searchType,
+    searchTargetId: ui.searchTargetId,
+    searchPlatform: ui.searchPlatform,
+  };
+}
+
+function isAtRootHome() {
+  return ui.view === 'discover' && !ui.searchQuery && !ui.activeCategory;
+}
+
+function updateBackButtons() {
+  const show = !isAtRootHome() || navStack.length > 0;
+  $('#btnMobileBack')?.classList.toggle('hidden', !show);
+  $('#btnDesktopBack')?.classList.toggle('hidden', !show);
+}
+
+function pushNavSnapshot() {
+  const snap = snapshotRoute();
+  const last = navStack[navStack.length - 1];
+  if (!last || JSON.stringify(last) !== JSON.stringify(snap)) {
+    navStack.push(snap);
+    if (navStack.length > 25) navStack.shift();
+    try {
+      window.history.pushState({ aetherIdx: navStack.length }, '');
+    } catch {}
+  }
+}
+
+function goBack() {
+  // Close immersive player or modal first if open
+  if (!$('#modalBackdrop').classList.contains('hidden')) {
+    closeModal();
+    return;
+  }
+  if ($('#immersiveStage').classList.contains('open')) {
+    closeImmersive();
+    return;
+  }
+
+  const prev = navStack.pop();
+  if (!prev) {
+    goHome(true);
+    return;
+  }
+
+  ui.view = prev.view;
+  ui.playlistId = prev.playlistId;
+  ui.activeCategory = prev.activeCategoryId ? MUSIC_CATEGORIES.find((c) => c.id === prev.activeCategoryId) || null : null;
+  ui.searchQuery = prev.searchQuery || '';
+  ui.searchType = prev.searchType || 'search';
+  ui.searchTargetId = prev.searchTargetId || '';
+  ui.searchPlatform = prev.searchPlatform || 'auto';
+  if (!ui.searchQuery) {
+    ui.searchResults = [];
+    ui.searchError = '';
+    ui.searchCollectionInfo = null;
+    $('#searchInput').value = '';
+    $('#clearSearchBtn').classList.add('hidden');
+  } else {
+    $('#searchInput').value = ui.activeCategory ? '' : ui.searchQuery;
+    $('#clearSearchBtn').classList.toggle('hidden', !$('#searchInput').value);
+    if (!ui.searchResults.length) fetchSearchPage(1);
+  }
+  ui.selectedKeys.clear();
+  updateNavActive();
+  updateBackButtons();
+  renderView();
+  $('#viewScroll').scrollTop = 0;
+}
+
 // --- Navigation & Sidebar ---
 function navigate(view, opts = {}) {
+  if (!opts.skipPush && (view !== ui.view || (view === 'playlist' && opts.playlistId !== ui.playlistId))) {
+    pushNavSnapshot();
+  }
   ui.view = view;
   if (view === 'playlist') ui.playlistId = opts.playlistId || null;
   ui.selectedKeys.clear();
   updateNavActive();
+  updateBackButtons();
   renderView();
   $('#viewScroll').scrollTop = 0;
 }
@@ -320,7 +408,9 @@ function renderSidebar() {
   });
 }
 
-function goHome() {
+function goHome(clearStack = false) {
+  if (clearStack) navStack.length = 0;
+  else if (!isAtRootHome()) pushNavSnapshot();
   ui.activeCategory = null;
   ui.searchQuery = '';
   ui.searchResults = [];
@@ -328,17 +418,21 @@ function goHome() {
   ui.searchCollectionInfo = null;
   $('#searchInput').value = '';
   $('#clearSearchBtn').classList.add('hidden');
-  navigate('discover');
+  navigate('discover', { skipPush: true });
 }
 
 async function openCategoryChannel(catId, subQuery = null) {
   const cat = MUSIC_CATEGORIES.find((c) => c.id === catId);
   if (!cat) return;
+  if (!ui.activeCategory || ui.activeCategory.id !== cat.id) {
+    pushNavSnapshot();
+  }
   ui.activeCategory = cat;
   await executeSearch(subQuery || cat.query, {
-    platform: 'kuwo',
+    platform: 'auto',
     keepCategory: true,
     skipHistory: true,
+    skipPush: true,
   });
 }
 
@@ -350,11 +444,15 @@ async function executeSearch(rawInput, opts = {}) {
     return;
   }
 
+  if (!opts.skipPush) {
+    pushNavSnapshot();
+  }
+
   if (!opts.keepCategory) {
     ui.activeCategory = null;
   }
 
-  const platform = opts.platform || $('#platformSelect').value || 'kuwo';
+  const platform = opts.platform || $('#platformSelect').value || 'auto';
   if (!opts.keepCategory) {
     $('#searchInput').value = input;
     $('#clearSearchBtn').classList.toggle('hidden', !input);
@@ -374,8 +472,11 @@ async function executeSearch(rawInput, opts = {}) {
   ui.searchLoading = true;
 
   if (ui.searchType === 'search' && !opts.skipHistory) store.addSearchHistory(input);
-  if (ui.view !== 'discover') navigate('discover');
-  else renderView();
+  if (ui.view !== 'discover') navigate('discover', { skipPush: true });
+  else {
+    updateBackButtons();
+    renderView();
+  }
 
   await fetchSearchPage(1);
 }
@@ -1301,7 +1402,29 @@ function renderSettingsView(root) {
             开启赛博频谱律动可视化（Spectrum Analyzer）
           </label>
         </div>
-        <div class="field-group" style="margin-top:18px">
+
+        <div class="field-group" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <label class="field-label">歌词外观与桌面歌词</label>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span class="time-mono" style="min-width:64px">字号 ${Math.round((s.lyricSize || 1) * 100)}%</span>
+            <input type="range" id="setLyricSizeRange" min="0.75" max="1.65" step="0.05" value="${s.lyricSize || 1}" style="flex:1;accent-color:var(--cyan)" />
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+            <span class="time-mono" style="min-width:64px">歌词颜色</span>
+            <div class="lyric-swatches" data-swatch-bar="settings"></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary btn-sm" id="btnSetDesktopLrc">
+              ${desktopLyrics?.isOpen ? '关闭桌面悬浮歌词' : '开启桌面悬浮歌词（置顶窗口）'}
+            </button>
+            <button class="btn btn-ghost btn-sm" id="btnSetFloatLrc">
+              ${s.floatingLyric ? '隐藏页内悬浮词' : '开启页内悬浮词'}
+            </button>
+          </div>
+          <div class="field-hint">电脑端 Chrome / Edge / Safari 点击“桌面悬浮歌词”可弹出始终置顶的悬浮歌词条，切换微信或办公软件也能实时看歌词！</div>
+        </div>
+
+        <div class="field-group" style="margin-top:14px">
           <label class="field-label">本地数据备份</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-ghost btn-sm" id="btnSetExport">导出全部歌单/收藏 (.json)</button>
@@ -1349,6 +1472,21 @@ function renderSettingsView(root) {
   $('#setVisualizer')?.addEventListener('change', (e) => {
     store.updateSettings({ visualizer: e.target.checked });
   });
+  $('#setLyricSizeRange')?.addEventListener('input', (e) => {
+    store.updateSettings({ lyricSize: Number(e.target.value) });
+    applyLyricAppearance();
+    const lbl = e.target.previousElementSibling;
+    if (lbl) lbl.textContent = `字号 ${Math.round(Number(e.target.value) * 100)}%`;
+  });
+  $('#btnSetDesktopLrc')?.addEventListener('click', async () => {
+    await handleToggleDesktopLyrics();
+    renderView();
+  });
+  $('#btnSetFloatLrc')?.addEventListener('click', () => {
+    toggleInPageFloatingLyrics();
+    renderView();
+  });
+  renderSwatchBars(root);
   $('#btnSetExport')?.addEventListener('click', exportBackupFile);
   $('#btnSetImport')?.addEventListener('click', () => $('#importJsonInput').click());
 
@@ -1751,6 +1889,184 @@ function scrollActiveLyrics(instant = false) {
   if (player.currentSong) {
     $('#miniLyric').textContent = lineText || `${player.currentSong.artist || '未知歌手'} · 同步歌词`;
   }
+  updateFloatingLyricBar();
+}
+
+// --- Lyric Appearance (Color & Font Size) + Desktop / Floating Lyrics ---
+function applyLyricAppearance() {
+  const color = store.state.settings.lyricColor || '#00f0ff';
+  const scale = Math.max(0.75, Math.min(1.65, Number(store.state.settings.lyricSize || 1)));
+  const root = document.documentElement;
+  root.style.setProperty('--lyric-color', color);
+  root.style.setProperty('--lyric-glow', hexToRgba(color, 0.68));
+  root.style.setProperty('--lyric-tint', hexToRgba(color, 0.13));
+  root.style.setProperty('--lyric-scale', String(scale));
+
+  const pct = `${Math.round(scale * 100)}%`;
+  if ($('#railSizeLabel')) $('#railSizeLabel').textContent = pct;
+  if ($('#immSizeLabel')) $('#immSizeLabel').textContent = pct;
+
+  $$('.color-swatch').forEach((sw) => {
+    sw.classList.toggle('active', sw.dataset.hex?.toLowerCase() === color.toLowerCase());
+  });
+  $$('.custom-lrc-color-input').forEach((inp) => {
+    inp.value = color;
+  });
+}
+
+function adjustLyricSize(delta) {
+  const cur = Number(store.state.settings.lyricSize || 1);
+  const next = Math.max(0.75, Math.min(1.65, Math.round((cur + delta) * 100) / 100));
+  store.updateSettings({ lyricSize: next });
+  applyLyricAppearance();
+}
+
+function cycleLyricColor() {
+  const cur = store.state.settings.lyricColor || '#00f0ff';
+  const idx = LYRIC_COLOR_PRESETS.findIndex((p) => p.hex.toLowerCase() === cur.toLowerCase());
+  const next = LYRIC_COLOR_PRESETS[(idx + 1) % LYRIC_COLOR_PRESETS.length];
+  store.updateSettings({ lyricColor: next.hex });
+  applyLyricAppearance();
+  toast(`歌词颜色：${next.name}`, 'info');
+}
+
+function renderSwatchBars(scope = document) {
+  const cur = (store.state.settings.lyricColor || '#00f0ff').toLowerCase();
+  scope.querySelectorAll('[data-swatch-bar]').forEach((bar) => {
+    bar.innerHTML =
+      LYRIC_COLOR_PRESETS.map(
+        (p) =>
+          `<button type="button" class="color-swatch ${p.hex.toLowerCase() === cur ? 'active' : ''}" data-hex="${p.hex}" title="${p.name}" style="background:${p.hex};color:${p.hex}"></button>`
+      ).join('') +
+      `<label class="color-picker-wrap" title="自定义歌词颜色"><input type="color" class="custom-lrc-color-input" value="${cur}" aria-label="自定义歌词颜色" /></label>`;
+
+    bar.querySelectorAll('.color-swatch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.updateSettings({ lyricColor: btn.dataset.hex });
+        applyLyricAppearance();
+      });
+    });
+    bar.querySelector('.custom-lrc-color-input')?.addEventListener('input', (e) => {
+      store.updateSettings({ lyricColor: e.target.value });
+      applyLyricAppearance();
+    });
+  });
+}
+
+function updateFloatingLyricBar() {
+  const bar = $('#floatingLyricBar');
+  if (!bar) return;
+  const visible = Boolean(store.state.settings.floatingLyric);
+  bar.classList.toggle('hidden', !visible);
+  if (!visible) return;
+
+  const song = player.currentSong;
+  const idx = player.activeLrcIndex;
+  const lines = player.lrcLines || [];
+  const cur = idx >= 0 && lines[idx] ? lines[idx] : null;
+  const next = idx >= 0 && lines[idx + 1] ? lines[idx + 1] : !cur && lines[0] ? lines[0] : null;
+
+  $('#floatLrcSong').textContent = song ? `${song.name}${song.artist ? ` - ${song.artist}` : ''}` : '随我听 · 悬浮歌词';
+  $('#floatLrcMain').textContent = cur ? cur.text : song ? `${song.name} - ${song.artist || '随我听'}` : '随我听 · 无损音乐空间';
+  $('#floatLrcSub').textContent = cur?.subtext || next?.text || '拖动顶部可任意移动位置';
+  $('#btnFloatPlay').textContent = player.isPlaying ? '⏸' : '▶';
+}
+
+function toggleInPageFloatingLyrics(forceVal = null) {
+  const next = forceVal === null ? !store.state.settings.floatingLyric : Boolean(forceVal);
+  store.updateSettings({ floatingLyric: next });
+  updateFloatingLyricBar();
+  updateDesktopLyricButtons();
+  toast(next ? '已开启悬浮歌词条（可自由拖动位置）' : '已关闭悬浮歌词条', 'info');
+}
+
+function updateDesktopLyricButtons() {
+  const active = Boolean(desktopLyrics?.isOpen || store.state.settings.floatingLyric);
+  [$('#btnDockDesktopLrc'), $('#btnRailDesktopLrc'), $('#btnImmDesktopLrc'), $('#btnMobileFloatLrc')].forEach((b) => {
+    b?.classList.toggle('active-toggle', active);
+    b?.classList.toggle('active', active);
+  });
+}
+
+async function handleToggleDesktopLyrics() {
+  if (!desktopLyrics) return;
+  const res = await desktopLyrics.toggle();
+  if (res.mode === 'doc-pip') {
+    toast('已开启桌面置顶悬浮歌词窗口（切换其他软件也能看）', 'success');
+  } else if (res.mode === 'video-pip') {
+    toast('已开启系统画中画桌面歌词窗口', 'success');
+  } else if (res.mode === 'closed') {
+    toast('已关闭桌面歌词窗口', 'info');
+  } else {
+    // Browser doesn't support desktop PiP -> toggle sleek in-page draggable floating lyric bar
+    toggleInPageFloatingLyrics();
+  }
+  updateDesktopLyricButtons();
+}
+
+function initFloatingLyricDrag() {
+  const bar = $('#floatingLyricBar');
+  const handle = $('#floatLrcDragHandle');
+  if (!bar || !handle) return;
+
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    dragging = true;
+    const rect = bar.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+    bar.style.left = `${rect.left}px`;
+    bar.style.top = `${rect.top}px`;
+    bar.style.bottom = 'auto';
+    bar.style.transform = 'none';
+    handle.setPointerCapture(e.pointerId);
+  });
+
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const x = Math.max(8, Math.min(window.innerWidth - bar.offsetWidth - 8, e.clientX - offsetX));
+    const y = Math.max(8, Math.min(window.innerHeight - bar.offsetHeight - 8, e.clientY - offsetY));
+    bar.style.left = `${x}px`;
+    bar.style.top = `${y}px`;
+  });
+
+  handle.addEventListener('pointerup', () => {
+    dragging = false;
+  });
+}
+
+function installMobileZoomLock() {
+  // Block iOS Safari pinch gestures
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach((evt) => {
+    document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+  });
+  // Block multi-touch pinch zoom
+  document.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches && e.touches.length > 1) e.preventDefault();
+    },
+    { passive: false }
+  );
+  // Block rapid double-tap zoom on non-interactive/non-input areas
+  let lastTouchEnd = 0;
+  document.addEventListener(
+    'touchend',
+    (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const now = Date.now();
+      if (now - lastTouchEnd <= 300) {
+        e.preventDefault();
+      }
+      lastTouchEnd = now;
+    },
+    { passive: false }
+  );
 }
 
 function updatePlayerTrackUI() {
@@ -1794,7 +2110,8 @@ function updatePlayerTrackUI() {
   $('#dockQualityBtn').textContent = qText;
   $('#immQualityBtn').textContent = qText;
   $('#railQualityPill').textContent = meta?.format === 'flac' ? `FLAC · ${meta.bitrate || 2000}KBPS` : `${qText} AUDIO`;
-  $('#railSourcePill').textContent = (song?.platform || 'kuwo').toUpperCase();
+  $('#railSourcePill').textContent = getSourceLabel(song);
+  updateFloatingLyricBar();
 
   updateLikeButtons();
   updateOffsetLabels();
@@ -1867,6 +2184,9 @@ function openImmersive(tab = null) {
   const stage = $('#immersiveStage');
   stage.classList.add('open');
   stage.setAttribute('aria-hidden', 'false');
+  try {
+    window.history.pushState({ immersive: true }, '');
+  } catch {}
   if (tab) setImmersiveMobileTab(tab);
   setTimeout(() => scrollActiveLyrics(true), 80);
 }
@@ -1918,11 +2238,47 @@ function init() {
   // Populate platform select
   const sel = $('#platformSelect');
   sel.innerHTML = PLATFORMS.map((p) => `<option value="${p.id}">${p.label}</option>`).join('');
-  sel.value = store.state.settings.platform || 'kuwo';
+  sel.value = store.state.settings.platform || 'auto';
   sel.addEventListener('change', () => {
     store.updateSettings({ platform: sel.value });
     ui.searchPlatform = sel.value;
   });
+
+  // Initialize Desktop Lyrics Controller + Mobile Zoom Lock + Lyric Styling
+  desktopLyrics = new DesktopLyricsController(player, store, updateDesktopLyricButtons);
+  installMobileZoomLock();
+  renderSwatchBars(document);
+  applyLyricAppearance();
+  initFloatingLyricDrag();
+
+  // Back buttons & browser back gesture
+  $('#btnMobileBack')?.addEventListener('click', goBack);
+  $('#btnDesktopBack')?.addEventListener('click', goBack);
+  window.addEventListener('popstate', () => {
+    if ($('#immersiveStage').classList.contains('open')) {
+      closeImmersive();
+    } else if (!$('#modalBackdrop').classList.contains('hidden')) {
+      closeModal();
+    } else if (navStack.length > 0 || !isAtRootHome()) {
+      goBack();
+    }
+  });
+
+  // Lyric size A- / A+ & Desktop / Floating lyrics buttons
+  $$('[data-lrc-size]').forEach((btn) => {
+    btn.addEventListener('click', () => adjustLyricSize(btn.dataset.lrcSize === 'up' ? 0.1 : -0.1));
+  });
+  [$('#btnDockDesktopLrc'), $('#btnRailDesktopLrc'), $('#btnImmDesktopLrc')].forEach((b) =>
+    b?.addEventListener('click', handleToggleDesktopLyrics)
+  );
+  $('#btnMobileFloatLrc')?.addEventListener('click', () => toggleInPageFloatingLyrics());
+  $('#btnFloatPrev')?.addEventListener('click', () => player.prev());
+  $('#btnFloatPlay')?.addEventListener('click', () => player.togglePlay());
+  $('#btnFloatNext')?.addEventListener('click', () => player.next());
+  $('#btnFloatSizeDown')?.addEventListener('click', () => adjustLyricSize(-0.1));
+  $('#btnFloatSizeUp')?.addEventListener('click', () => adjustLyricSize(0.1));
+  $('#btnFloatColor')?.addEventListener('click', cycleLyricColor);
+  $('#btnFloatClose')?.addEventListener('click', () => toggleInPageFloatingLyrics(false));
 
   // Search form
   $('#searchForm').addEventListener('submit', (e) => {
@@ -2118,6 +2474,7 @@ function init() {
     scrollActiveLyrics(false);
   });
   player.addEventListener('error', (e) => toast(e.detail, 'error'));
+  player.addEventListener('failover', (e) => toast(e.detail, 'info'));
   player.addEventListener('quark', (e) => openQuarkShareModal(e.detail));
 
   // Subscribe to store updates
@@ -2125,6 +2482,8 @@ function init() {
     renderSidebar();
     updateLikeButtons();
     updatePlayerStateUI();
+    updateFloatingLyricBar();
+    if (event === 'settings') applyLyricAppearance();
     if (['favorites', 'playlists', 'library', 'queue', 'import'].includes(event)) {
       renderView();
     }
@@ -2161,6 +2520,9 @@ function init() {
   renderSidebar();
   updatePlayerTrackUI();
   updatePlayerStateUI();
+  updateBackButtons();
+  updateFloatingLyricBar();
+  updateDesktopLyricButtons();
   renderView();
   checkProxyHealth(true);
 }
