@@ -1,21 +1,27 @@
-// 随我听 — Hybrid Dual-Engine Music API Client
-// Engine A: Direct-CORS Zero-Server Engine (works natively on GitHub Pages in Mainland China!)
-// Engine B: flac.music.hi.cn Serverless Proxy Engine (active on Vercel / Cloudflare / Local Python)
+// 随我听 — Ultra-Reliable Hybrid Dual-Engine Music API Client
+// Direct Zero-Server Mode (GitHub Pages):
+//   - Search, Covers & Lyrics: Meting API (api.i-meto.com, 1 request = 30 tracks + instant covers + LRC!)
+//   - Lossless/320K Audio Unlock: GD Studio API (1 single request on play, with retry + fallback)
+// Hybrid Proxy Mode (Vercel / Cloudflare / Local Python):
+//   - Combines flac.music.hi.cn (Kuwo FLAC) + Meting + GD Studio with full auto-failover!
 
 const URL_CACHE_KEY = 'aether_url_cache_v1';
 const LYRIC_CACHE_KEY = 'aether_lyric_cache_v1';
-const PIC_CACHE_KEY = 'aether_pic_cache_v1';
 const URL_CACHE_TTL = 45 * 60 * 1000; // 45 minutes
+const SEARCH_MEM_TTL = 5 * 60 * 1000; // 5 minutes in-memory cache
 
+const METING_API_BASE = 'https://api.i-meto.com/meting/api';
 const GD_API_BASE = 'https://music-api.gdstudio.xyz/api.php';
 
+const _searchMemCache = new Map();
+
 export const PLATFORMS = [
-  { id: 'auto', label: '智能聚合 · 自动换源', short: '智能聚合', badge: 'AUTO', desc: '自动聚合多曲源并去重，播放失败自动无缝切源（支持 GitHub Pages 直连）' },
-  { id: 'gd:netease', label: '云音直连 · 无损免代理', short: '云音直连', badge: 'FLAC', desc: '免服务器直连无损 FLAC/320K 与双语歌词，GitHub Pages 直接可用' },
-  { id: 'gd:joox', label: 'JOOX 直连 · 免代理', short: 'JOOX直连', badge: 'HQ', desc: '免服务器直连海外/粤语曲库，适合作为自动备源' },
-  { id: 'kuwo', label: 'K · 酷我无损（代理）', short: 'K 无损', badge: 'FLAC', desc: 'flac.music.hi.cn 酷我无损线路（需 Vercel/本地代理）' },
-  { id: 'myhkw:wy', label: 'B · 聚合备用（代理）', short: 'B 备用', badge: 'MP3', desc: 'flac.music.hi.cn 备用线路（需 Vercel/本地代理）' },
-  { id: 'quark', label: '夸克 · 网盘资源（代理）', short: '夸克', badge: '云盘', desc: '夸克网盘无损分享链接（需 Vercel/本地代理）' },
+  { id: 'auto', label: '智能聚合', short: '智能聚合', badge: 'AUTO', desc: '免服务器高速搜歌、秒显封面与歌词，播放失败自动无缝切源' },
+  { id: 'gd:netease', label: '云音无损', short: '云音无损', badge: 'FLAC', desc: '直连无损 FLAC / 320K 曲库' },
+  { id: 'gd:joox', label: 'JOOX直连', short: 'JOOX', badge: 'HQ', desc: '粤语与海外直连备用曲库' },
+  { id: 'kuwo', label: 'K无损(代理)', short: 'K无损', badge: 'FLAC', desc: 'flac.music.hi.cn 酷我无损线路（需 Vercel/本地代理）' },
+  { id: 'myhkw:wy', label: 'B备用(代理)', short: 'B备用', badge: 'MP3', desc: 'flac.music.hi.cn 备用线路（需 Vercel/本地代理）' },
+  { id: 'quark', label: '夸克(代理)', short: '夸克', badge: '云盘', desc: '夸克网盘无损分享链接（需 Vercel/本地代理）' },
 ];
 
 export const DEFAULT_COVER_SVG =
@@ -71,7 +77,7 @@ export function isGdSong(song) {
 export function getSourceLabel(song) {
   if (!song) return 'AUTO';
   if (song.localUrl) return 'LOCAL';
-  if (song.platform === 'gd:netease') return '云音直连';
+  if (song.platform === 'gd:netease') return '云音无损';
   if (song.platform === 'gd:joox') return 'JOOX 直连';
   if (song.media_id?.startsWith('myhkw:wy:')) return 'B 网易源';
   if (song.media_id?.startsWith('myhkw:kw:')) return 'A 备用源';
@@ -178,6 +184,28 @@ export function parseMusicLink(raw) {
   return null;
 }
 
+// --- Fetch with Timeout & Gentle Retry (Prevents iOS Safari "Load failed" hiccups!) ---
+async function fetchRetry(url, opts = {}, retries = 1, timeoutMs = 12000) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, { ...opts, signal: controller?.signal });
+      if (timer) clearTimeout(timer);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res;
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 420 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 // --- Cache Helpers ---
 function readCacheMap(key) {
   try {
@@ -198,55 +226,91 @@ function writeCacheMap(key, map, maxEntries = 100) {
   } catch {}
 }
 
-// --- Engine Health Detection (Auto-Enables Direct Engine on GitHub Pages!) ---
+// --- Engine Health Detection ---
 export async function pingProxy() {
   const endpoint = getProxyEndpoint();
-  // Skip hitting /api/proxy on static *.github.io unless user explicitly configured a custom proxy URL
   const isStaticGhPages = !_proxyUrl && typeof location !== 'undefined' && location.hostname.endsWith('.github.io');
 
   if (!isStaticGhPages) {
     try {
       const sep = endpoint.includes('?') ? '&' : '?';
-      const res = await fetch(`${endpoint}${sep}act=ping`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.code === 0) {
-          _hasProxy = true;
-          _proxyProvider = data.provider || 'custom';
-          return { ok: true, provider: _proxyProvider, mode: 'hybrid' };
-        }
+      const res = await fetchRetry(`${endpoint}${sep}act=ping`, { cache: 'no-store' }, 0, 5000);
+      const data = await res.json();
+      if (data && data.code === 0) {
+        _hasProxy = true;
+        _proxyProvider = data.provider || 'custom';
+        return { ok: true, provider: _proxyProvider, mode: 'hybrid' };
       }
     } catch {}
   }
 
-  // Fallback / Static GitHub Pages mode: verify Direct-CORS Zero-Server Engine
   _hasProxy = false;
-  try {
-    const testRes = await fetch(`${GD_API_BASE}?types=search&source=netease&name=a&count=1&pages=1`, { cache: 'no-store' });
-    if (testRes.ok) {
-      _proxyProvider = 'direct-cors';
-      return { ok: true, provider: 'direct-cors', mode: 'direct' };
-    }
-  } catch {}
-
   _proxyProvider = 'direct-cors';
   return { ok: true, provider: 'direct-cors', mode: 'direct' };
 }
 
-// --- Engine A: Direct-CORS Zero-Server API (GD Studio) ---
+// --- Engine A1: Meting Direct-CORS Search (1 request = 30 songs + instant covers + LRC URLs!) ---
+function extractIdFromMetingUrl(u) {
+  try {
+    const parsed = new URL(u);
+    return parsed.searchParams.get('id') || '';
+  } catch {
+    const m = String(u || '').match(/[?&]id=([^&]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+}
+
+async function searchMetingNetease({ keyword }) {
+  const qs = new URLSearchParams({ server: 'netease', type: 'search', id: keyword }).toString();
+  const res = await fetchRetry(`${METING_API_BASE}?${qs}`, {}, 1, 10000);
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error('直连搜索返回异常');
+
+  const list = data
+    .map((item) => {
+      const id = extractIdFromMetingUrl(item.url) || extractIdFromMetingUrl(item.lrc);
+      if (!id) return null;
+      return {
+        id: String(id),
+        name: String(item.title || item.name || ''),
+        artist: String(item.author || item.artist || ''),
+        album_name: '',
+        platform: 'gd:netease',
+        gdSource: 'netease',
+        pic_url: normalizeCover(item.pic || '', false),
+        metingUrl: item.url || '',
+        metingLrcUrl: item.lrc || '',
+        lyric_id: String(id),
+        duration: 0,
+        hasSQ: true,
+        hasHQ: true,
+        minfo: [
+          { format: 'flac', bitrate: '999', size: '' },
+          { format: 'mp3', bitrate: '320', size: '' },
+          { format: 'mp3', bitrate: '128', size: '' },
+        ],
+      };
+    })
+    .filter(Boolean);
+
+  return {
+    list,
+    total: list.length,
+    hasMore: false,
+    info: null,
+  };
+}
+
+// --- Engine A2: GD Studio Direct-CORS API (Lossless/320K Audio Unlock + Fallback Search) ---
 async function callGdApi(params) {
   const qs = new URLSearchParams(params).toString();
-  const res = await fetch(`${GD_API_BASE}?${qs}`);
-  if (!res.ok) throw new Error(`直连曲源响应异常 (${res.status})`);
+  const res = await fetchRetry(`${GD_API_BASE}?${qs}`, {}, 1, 11000);
   return res.json();
 }
 
 function enrichGdSongs(list, source) {
-  const picCache = readCacheMap(PIC_CACHE_KEY);
   return (list || []).map((item) => {
     const artistStr = Array.isArray(item.artist) ? item.artist.join(' / ') : String(item.artist || '');
-    const pid = item.pic_id ? String(item.pic_id) : '';
-    const cachedPic = pid ? picCache[`${source}:${pid}`]?.url || '' : '';
     return {
       id: String(item.id ?? item.url_id ?? ''),
       name: String(item.name || ''),
@@ -254,9 +318,9 @@ function enrichGdSongs(list, source) {
       album_name: String(item.album || ''),
       platform: `gd:${source}`,
       gdSource: source,
-      pic_id: pid,
+      pic_id: item.pic_id ? String(item.pic_id) : '',
       lyric_id: String(item.lyric_id ?? item.id ?? ''),
-      pic_url: cachedPic ? normalizeCover(cachedPic, false) : '',
+      pic_url: '',
       duration: 0,
       hasSQ: source === 'netease',
       hasHQ: true,
@@ -293,50 +357,27 @@ async function searchGdSingle({ source = 'netease', keyword, page = 1, size = 20
   };
 }
 
+// Only resolves cover for the single actively playing track (never blasts GD Studio!)
 export async function resolveSongCover(song, size = 500) {
   if (!song) return DEFAULT_COVER_SVG;
   if (song.pic_url && song.pic_url.startsWith('http')) return normalizeCover(song.pic_url, size >= 400);
   if (!isGdSong(song) || !song.pic_id) return DEFAULT_COVER_SVG;
 
   const source = song.gdSource || song.platform.slice(3);
-  const cacheKey = `${source}:${song.pic_id}`;
-  const picCache = readCacheMap(PIC_CACHE_KEY);
-  if (picCache[cacheKey]?.url) {
-    song.pic_url = normalizeCover(picCache[cacheKey].url, size >= 400);
-    return song.pic_url;
-  }
-
   try {
     const data = await callGdApi({ types: 'pic', source, id: song.pic_id, size });
     if (data?.url) {
       const clean = normalizeCover(data.url, size >= 400);
       song.pic_url = clean;
-      picCache[cacheKey] = { url: clean, ts: Date.now() };
-      writeCacheMap(PIC_CACHE_KEY, picCache, 240);
       return clean;
     }
   } catch {}
   return DEFAULT_COVER_SVG;
 }
 
-/**
- * Hydrate album covers lazily for GD songs without blocking initial render
- */
-export async function hydrateCoversForList(songs, onCoverReady) {
-  const pending = (songs || []).filter((s) => isGdSong(s) && s.pic_id && !s.pic_url).slice(0, 16);
-  const concurrency = 4;
-  let cursor = 0;
-  async function worker() {
-    while (cursor < pending.length) {
-      const song = pending[cursor++];
-      const url = await resolveSongCover(song, 300);
-      if (url && url !== DEFAULT_COVER_SVG && onCoverReady) {
-        onCoverReady(getSongKey(song), url);
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
-}
+// No-op for list hydration so we NEVER trigger rate limits on public APIs!
+// Meting already returns direct `pic` URLs inside the search JSON!
+export async function hydrateCoversForList() {}
 
 async function fetchGdUrl(song, preferredQuality = '320') {
   const source = song.gdSource || song.platform.slice(3);
@@ -368,10 +409,30 @@ async function fetchGdUrl(song, preferredQuality = '320') {
       lastErr = e;
     }
   }
+
+  // Fallback to Meting's built-in direct audio URL if GD Studio failed
+  if (song.metingUrl) {
+    return {
+      url: song.metingUrl,
+      format: 'mp3',
+      bitrate: '320',
+      size: '',
+      freshSong: song,
+    };
+  }
   throw lastErr || new Error('直连曲源暂无法解析播放地址');
 }
 
 async function fetchGdLyric(song) {
+  // Prefer Meting's direct CORS LRC URL first (fast & zero GD Studio rate-limit!)
+  if (song.metingLrcUrl) {
+    try {
+      const res = await fetchRetry(song.metingLrcUrl, {}, 1, 9000);
+      const text = await res.text();
+      if (text && text.includes('[')) return text;
+    } catch {}
+  }
+
   const source = song.gdSource || song.platform.slice(3);
   const data = await callGdApi({ types: 'lyric', source, id: song.lyric_id || song.id });
   const main = typeof data?.lyric === 'string' ? data.lyric : '';
@@ -391,18 +452,16 @@ async function callProxy(act, params = {}) {
   Object.entries(payload).forEach(([k, v]) => body.append(k, v ?? ''));
 
   const sep = endpoint.includes('?') ? '&' : '?';
-  const res = await fetch(`${endpoint}${sep}act=${encodeURIComponent(act)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-    body,
-  });
-
-  if (!res.ok) {
-    if (res.status === 404 || res.status === 405) {
-      throw new Error('该代理线路需要 Vercel 或本地代理支持，请切换到「智能聚合」或「云音直连」');
-    }
-    throw new Error(`接口请求失败 (${res.status})`);
-  }
+  const res = await fetchRetry(
+    `${endpoint}${sep}act=${encodeURIComponent(act)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body,
+    },
+    1,
+    12000
+  );
 
   let data;
   try {
@@ -425,6 +484,15 @@ function enrichSongs(list, platform) {
 }
 
 async function searchSinglePlatform({ platform, keyword, page = 1, size = 20 }) {
+  if (platform === 'gd:netease') {
+    if (page === 1) {
+      try {
+        const met = await searchMetingNetease({ keyword });
+        if (met.list.length) return met;
+      } catch {}
+    }
+    return searchGdSingle({ source: 'netease', keyword, page, size });
+  }
   if (platform.startsWith('gd:')) {
     return searchGdSingle({ source: platform.slice(3), keyword, page, size });
   }
@@ -440,72 +508,98 @@ async function searchSinglePlatform({ platform, keyword, page = 1, size = 20 }) 
 }
 
 /**
- * Unified Multi-Source Aggregated Search:
- * - On Vercel/Local (hybrid): aggregates kuwo + gd:netease + myhkw:wy
- * - On pure GitHub Pages (direct-cors): aggregates gd:netease + gd:joox natively with ZERO server!
+ * Unified Multi-Source Aggregated Search with 5-min cache & zero rate-limit bursts!
  */
 export async function searchSongs({ platform = 'auto', keyword, page = 1, size = 20 }) {
-  if (platform !== 'auto') {
-    return searchSinglePlatform({ platform, keyword, page, size });
+  const cacheKey = `${_hasProxy ? 'h' : 'd'}:${platform}:${keyword}:${page}`;
+  const cached = _searchMemCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < SEARCH_MEM_TTL) {
+    return cached.data;
   }
 
-  const tasks = _hasProxy
-    ? [
-        searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
-        searchGdSingle({ source: 'netease', keyword, page, size }),
-        searchSinglePlatform({ platform: 'myhkw:wy', keyword, page, size }),
-      ]
-    : [
-        searchGdSingle({ source: 'netease', keyword, page, size }),
-        searchGdSingle({ source: 'joox', keyword, page, size: Math.min(12, size) }),
-      ];
-
-  const settled = await Promise.allSettled(tasks);
-  const merged = [];
-  const mapByNorm = new Map();
-  let anyMore = false;
-  let maxTotal = 0;
-
-  const ingest = (song) => {
-    const dk = dedupeKey(song);
-    if (mapByNorm.has(dk)) {
-      const primary = mapByNorm.get(dk);
-      if (!primary._altSources) primary._altSources = [];
-      if (!primary._altSources.some((x) => getSongKey(x) === getSongKey(song))) {
-        primary._altSources.push(song);
-      }
-      if ((!primary.pic_url || primary.pic_url === DEFAULT_COVER_SVG) && song.pic_url) {
-        primary.pic_url = song.pic_url;
+  let result;
+  if (platform !== 'auto') {
+    result = await searchSinglePlatform({ platform, keyword, page, size });
+  } else if (!_hasProxy) {
+    // Pure GitHub Pages Direct Mode:
+    // Page 1: Use ultra-reliable Meting API first (1 request = 30 tracks + covers + LRC!)
+    // Automatic seamless fallback to GD Studio if Meting fails or page > 1
+    if (page === 1) {
+      try {
+        result = await searchMetingNetease({ keyword });
+        if (!result.list.length) {
+          result = await searchGdSingle({ source: 'netease', keyword, page: 1, size });
+        }
+      } catch {
+        try {
+          result = await searchGdSingle({ source: 'netease', keyword, page: 1, size });
+        } catch {
+          result = await searchGdSingle({ source: 'joox', keyword, page: 1, size });
+        }
       }
     } else {
-      const clone = { ...song, _altSources: [] };
-      mapByNorm.set(dk, clone);
-      merged.push(clone);
+      result = await searchGdSingle({ source: 'netease', keyword, page, size });
     }
-  };
+  } else {
+    // Hybrid Proxy Mode (Vercel / Local): Kuwo FLAC + Meting NetEase
+    const tasks = [
+      searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
+      page === 1
+        ? searchMetingNetease({ keyword })
+        : searchSinglePlatform({ platform: 'myhkw:wy', keyword, page, size }),
+    ];
+    const settled = await Promise.allSettled(tasks);
+    const merged = [];
+    const mapByNorm = new Map();
+    let anyMore = false;
+    let maxTotal = 0;
 
-  for (const r of settled) {
-    if (r.status === 'fulfilled') {
-      r.value.list.forEach(ingest);
-      if (r.value.hasMore) anyMore = true;
-      if (Number(r.value.total) > maxTotal) maxTotal = Number(r.value.total);
+    const ingest = (song) => {
+      const dk = dedupeKey(song);
+      if (mapByNorm.has(dk)) {
+        const primary = mapByNorm.get(dk);
+        if (!primary._altSources) primary._altSources = [];
+        if (!primary._altSources.some((x) => getSongKey(x) === getSongKey(song))) {
+          primary._altSources.push(song);
+        }
+        if ((!primary.pic_url || primary.pic_url === DEFAULT_COVER_SVG) && song.pic_url) {
+          primary.pic_url = song.pic_url;
+        }
+      } else {
+        const clone = { ...song, _altSources: [] };
+        mapByNorm.set(dk, clone);
+        merged.push(clone);
+      }
+    };
+
+    for (const r of settled) {
+      if (r.status === 'fulfilled') {
+        r.value.list.forEach(ingest);
+        if (r.value.hasMore) anyMore = true;
+        if (Number(r.value.total) > maxTotal) maxTotal = Number(r.value.total);
+      }
+    }
+
+    if (!merged.length) {
+      const firstErr = settled.find((r) => r.status === 'rejected')?.reason;
+      if (firstErr && settled.every((r) => r.status === 'rejected')) {
+        throw new Error('网络连接超时，请点击重试');
+      }
+      result = { list: [], total: 0, hasMore: false, info: null };
+    } else {
+      result = {
+        list: merged,
+        total: Math.max(maxTotal, merged.length),
+        hasMore: anyMore,
+        info: null,
+      };
     }
   }
 
-  if (!merged.length) {
-    const firstErr = settled.find((r) => r.status === 'rejected')?.reason;
-    if (firstErr && settled.every((r) => r.status === 'rejected')) {
-      throw new Error(firstErr.message || '搜索请求失败，请检查网络连接');
-    }
-    return { list: [], total: 0, hasMore: false, info: null };
+  if (result?.list?.length) {
+    _searchMemCache.set(cacheKey, { ts: Date.now(), data: result });
   }
-
-  return {
-    list: merged,
-    total: Math.max(maxTotal, merged.length),
-    hasMore: anyMore,
-    info: null,
-  };
+  return result;
 }
 
 export async function fetchCollection({ type, platform = 'kuwo', id, page = 1, size = 30 }) {
@@ -595,7 +689,6 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
     };
   }
 
-  // Direct-CORS GD Studio engine
   if (isGdSong(song)) {
     const cacheId = `${getSongKey(song)}:${preferredQuality}`;
     if (!forceFresh) {
@@ -612,9 +705,8 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
     return resolved;
   }
 
-  // If proxy isn't available (e.g. old kuwo favorite opened on pure GitHub Pages), throw cleanly so failover switches to direct engine!
   if (!_hasProxy) {
-    throw new Error('纯静态模式自动切至免代理直连线路');
+    throw new Error('切换免代理直连线路');
   }
 
   let targetSong = song;
@@ -662,9 +754,6 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
   }
 }
 
-/**
- * Automatic Cross-Source Playback Failover across BOTH Direct-CORS & Proxy Engines!
- */
 export async function findPlayableFailover(originalSong, triedKeys = new Set(), preferredQuality = '320') {
   const origKey = getSongKey(originalSong);
   triedKeys.add(origKey);
@@ -685,7 +774,6 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
     }
   };
 
-  // 1. Pre-attached alternate sources first
   if (Array.isArray(originalSong._altSources)) {
     for (const alt of originalSong._altSources) {
       const hit = await tryCandidate(alt);
@@ -693,46 +781,41 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
     }
   }
 
-  // 2. Actively search across all available sources
   const cleanName = String(originalSong.name || '').replace(/[\(\[（【].*?[\)\]）】]/g, '').trim() || originalSong.name;
   const keywordFull = [cleanName, originalSong.artist].filter(Boolean).join(' ');
   const currentPlat = resolveSearchPlatformForSong(originalSong);
 
   const allPlats = _hasProxy
-    ? ['gd:netease', 'myhkw:wy', 'kuwo', 'gd:joox']
-    : ['gd:netease', 'gd:joox'];
+    ? ['gd:netease', 'kuwo', 'gd:joox', 'myhkw:wy']
+    : ['gd:joox', 'gd:netease'];
   const platformOrder = allPlats.sort((a, b) => (a === currentPlat ? 1 : b === currentPlat ? -1 : 0));
 
-  const results = await Promise.allSettled(
-    platformOrder.map((p) => searchSinglePlatform({ platform: p, keyword: keywordFull, page: 1, size: 8 }))
-  );
+  for (const p of platformOrder) {
+    try {
+      const res = await searchSinglePlatform({ platform: p, keyword: keywordFull, page: 1, size: 6 });
+      const targetNameNorm = normText(cleanName);
+      const targetArtistNorm = normText(originalSong.artist);
+      const scored = res.list
+        .filter((s) => !triedKeys.has(getSongKey(s)))
+        .map((s) => {
+          const sn = normText(s.name);
+          const sa = normText(s.artist);
+          let score = 0;
+          if (sn === targetNameNorm) score += 100;
+          else if (sn.includes(targetNameNorm) || targetNameNorm.includes(sn)) score += 60;
+          if (targetArtistNorm && sa && (sa === targetArtistNorm || sa.includes(targetArtistNorm) || targetArtistNorm.includes(sa))) {
+            score += 50;
+          }
+          return { song: s, score };
+        })
+        .filter((x) => x.score >= 50)
+        .sort((a, b) => b.score - a.score);
 
-  const candidates = [];
-  const targetNameNorm = normText(cleanName);
-  const targetArtistNorm = normText(originalSong.artist);
-
-  for (const r of results) {
-    if (r.status !== 'fulfilled') continue;
-    for (const s of r.value.list) {
-      if (triedKeys.has(getSongKey(s))) continue;
-      const sn = normText(s.name);
-      const sa = normText(s.artist);
-      let score = 0;
-      if (sn === targetNameNorm) score += 100;
-      else if (sn.includes(targetNameNorm) || targetNameNorm.includes(sn)) score += 60;
-      if (targetArtistNorm && sa && (sa === targetArtistNorm || sa.includes(targetArtistNorm) || targetArtistNorm.includes(sa))) {
-        score += 50;
+      for (const { song } of scored.slice(0, 3)) {
+        const hit = await tryCandidate(song);
+        if (hit) return hit;
       }
-      if (resolveSearchPlatformForSong(s) !== currentPlat) score += 20;
-      if (score >= 50) candidates.push({ song: s, score });
-    }
-  }
-
-  candidates.sort((a, b) => b.score - a.score);
-
-  for (const { song } of candidates.slice(0, 6)) {
-    const hit = await tryCandidate(song);
-    if (hit) return hit;
+    } catch {}
   }
 
   throw new Error('所有可用曲源均暂无法播放该曲目');
@@ -778,7 +861,6 @@ export async function resolveLyric(song) {
     }
   }
 
-  // Fallback to attached alternate sources if primary had no lyrics
   if (!lrc && Array.isArray(song._altSources)) {
     for (const alt of song._altSources) {
       try {
@@ -788,16 +870,14 @@ export async function resolveLyric(song) {
     }
   }
 
-  // Universal direct-CORS lyric lookup fallback by song name + artist
+  // Universal fallback via Meting (zero GD Studio rate-limit!)
   if (!lrc && song.name) {
     try {
       const cleanName = String(song.name).replace(/[\(\[（【].*?[\)\]）】]/g, '').trim() || song.name;
       const kw = [cleanName, song.artist].filter(Boolean).join(' ');
-      const found = await searchGdSingle({ source: 'netease', keyword: kw, page: 1, size: 5 });
+      const found = await searchMetingNetease({ keyword: kw });
       const targetNorm = normText(cleanName);
-      const match =
-        found.list.find((s) => normText(s.name) === targetNorm) ||
-        found.list[0];
+      const match = found.list.find((s) => normText(s.name) === targetNorm) || found.list[0];
       if (match) {
         lrc = await fetchGdLyric(match);
       }
