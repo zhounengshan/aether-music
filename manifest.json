@@ -1,0 +1,18 @@
+{
+  "name": "AETHER SOUND · 极光无损音乐",
+  "short_name": "AetherSound",
+  "description": "个人赛博科技风无损音乐播放器 — 在线试听、实时同步歌词、收藏歌单、曲库管理与无损下载",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#06080f",
+  "theme_color": "#06080f",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

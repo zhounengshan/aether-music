@@ -1,0 +1,431 @@
+// Aether Sound — Audio Engine, Media Session & Cyber Spectrum Visualizer
+
+import { getSongKey, normalizeCover, resolveLyric, resolvePlayUrl } from './api.js';
+import { findActiveLyricIndex, parseLrc } from './lyrics.js';
+import { store } from './store.js';
+
+export class AudioEngine extends EventTarget {
+  constructor() {
+    super();
+    this.audio = new Audio();
+    this.audio.preload = 'auto';
+    this.audio.volume = store.state.settings.volume ?? 0.85;
+
+    this.currentSong = null;
+    this.currentMeta = null; // { url, format, bitrate, size }
+    this.rawLrc = '';
+    this.lrcLines = [];
+    this.activeLrcIndex = -1;
+    this.lyricOffset = 0;
+    this.loading = false;
+    this._playToken = 0;
+    this._retriedCurrent = false;
+
+    // Visualizer state
+    this._canvases = new Set();
+    this._rafId = null;
+    this._bars = new Float32Array(48);
+    this._peaks = new Float32Array(48);
+    this._phase = 0;
+
+    this._bindAudioEvents();
+    this._setupMediaSession();
+    this._startVisualizerLoop();
+  }
+
+  _bindAudioEvents() {
+    const a = this.audio;
+
+    a.addEventListener('play', () => this.dispatchEvent(new Event('state')));
+    a.addEventListener('pause', () => this.dispatchEvent(new Event('state')));
+    a.addEventListener('waiting', () => {
+      this.loading = true;
+      this.dispatchEvent(new Event('state'));
+    });
+    a.addEventListener('canplay', () => {
+      this.loading = false;
+      this.dispatchEvent(new Event('state'));
+    });
+    a.addEventListener('loadedmetadata', () => {
+      if (this.currentSong && (!this.currentSong.duration || this.currentSong.duration <= 0) && Number.isFinite(a.duration)) {
+        this.currentSong.duration = Math.floor(a.duration);
+      }
+      this.dispatchEvent(new Event('time'));
+    });
+    a.addEventListener('timeupdate', () => {
+      this._syncLyricIndex();
+      this.dispatchEvent(new Event('time'));
+    });
+    a.addEventListener('ended', () => {
+      const mode = store.state.settings.playMode;
+      if (mode === 'one') {
+        a.currentTime = 0;
+        a.play().catch(() => {});
+      } else {
+        this.next(true);
+      }
+    });
+    a.addEventListener('error', async () => {
+      if (!this.currentSong || this.currentSong.localUrl || this._retriedCurrent) {
+        this.loading = false;
+        this.dispatchEvent(new CustomEvent('error', { detail: '音频加载失败，可尝试切换音质或音源' }));
+        return;
+      }
+      // Auto-retry once with fresh URL & fallback to 320k MP3 if FLAC failed
+      this._retriedCurrent = true;
+      try {
+        const fallbackQuality = this.currentMeta?.format === 'flac' ? '320' : store.state.settings.quality;
+        const resolved = await resolvePlayUrl(this.currentSong, fallbackQuality, true);
+        this.currentMeta = resolved;
+        this.audio.src = resolved.url;
+        await this.audio.play();
+      } catch (err) {
+        this.loading = false;
+        this.dispatchEvent(new CustomEvent('error', { detail: err.message || '播放失败' }));
+      }
+    });
+  }
+
+  _setupMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const safeHandler = (action, fn) => {
+      try {
+        ms.setActionHandler(action, fn);
+      } catch {}
+    };
+    safeHandler('play', () => this.play());
+    safeHandler('pause', () => this.pause());
+    safeHandler('previoustrack', () => this.prev());
+    safeHandler('nexttrack', () => this.next());
+    safeHandler('seekto', (details) => {
+      if (details.seekTime != null) this.seek(details.seekTime);
+    });
+  }
+
+  _updateMediaSessionMetadata(song) {
+    if (!('mediaSession' in navigator) || !song) return;
+    try {
+      const cover = normalizeCover(song.pic_url, true);
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: song.name || '未知歌曲',
+        artist: song.artist || '未知歌手',
+        album: song.album_name || 'Aether Sound',
+        artwork: cover.startsWith('http')
+          ? [
+              { src: cover, sizes: '512x512', type: 'image/jpeg' },
+              { src: cover, sizes: '256x256', type: 'image/jpeg' },
+            ]
+          : [],
+      });
+    } catch {}
+  }
+
+  async playSong(song, queueList = null, explicitQuality = null) {
+    if (!song) return;
+    if (song.platform === 'quark') {
+      this.dispatchEvent(new CustomEvent('quark', { detail: song }));
+      return;
+    }
+
+    const token = ++this._playToken;
+    this._retriedCurrent = false;
+    this.loading = true;
+    this.lyricOffset = 0;
+
+    if (Array.isArray(queueList) && queueList.length) {
+      const key = getSongKey(song);
+      const idx = queueList.findIndex((s) => getSongKey(s) === key);
+      store.setQueue(queueList, idx >= 0 ? idx : 0);
+    } else {
+      const key = getSongKey(song);
+      const idx = store.state.queue.findIndex((s) => getSongKey(s) === key);
+      if (idx >= 0) {
+        store.state.queueIndex = idx;
+        store.emit('queue');
+      } else {
+        const nextQueue = [song, ...store.state.queue];
+        store.setQueue(nextQueue, 0);
+      }
+    }
+
+    this.currentSong = song;
+    this.rawLrc = '';
+    this.lrcLines = [];
+    this.activeLrcIndex = -1;
+    this.dispatchEvent(new Event('track'));
+    this.dispatchEvent(new Event('lyrics'));
+    this.dispatchEvent(new Event('state'));
+
+    const quality = explicitQuality || store.state.settings.quality || '320';
+
+    try {
+      const resolved = await resolvePlayUrl(song, quality);
+      if (token !== this._playToken) return;
+
+      this.currentSong = resolved.freshSong || song;
+      this.currentMeta = resolved;
+      this._updateMediaSessionMetadata(this.currentSong);
+      store.recordPlay(this.currentSong);
+
+      this.audio.src = resolved.url;
+      await this.audio.play();
+      this.loading = false;
+      this.dispatchEvent(new Event('track'));
+      this.dispatchEvent(new Event('state'));
+
+      // Load lyrics concurrently without blocking audio start
+      this._loadLyricsFor(this.currentSong, token);
+    } catch (err) {
+      if (token !== this._playToken) return;
+      this.loading = false;
+      this.dispatchEvent(new Event('state'));
+      this.dispatchEvent(new CustomEvent('error', { detail: err.message || '无法播放该歌曲' }));
+    }
+  }
+
+  async _loadLyricsFor(song, token) {
+    try {
+      const lrc = await resolveLyric(song);
+      if (token !== this._playToken) return;
+      this.rawLrc = lrc || '';
+      this.lrcLines = parseLrc(this.rawLrc);
+      this._syncLyricIndex(true);
+      this.dispatchEvent(new Event('lyrics'));
+    } catch {
+      if (token !== this._playToken) return;
+      this.rawLrc = '';
+      this.lrcLines = [];
+      this.dispatchEvent(new Event('lyrics'));
+    }
+  }
+
+  async switchQuality(quality) {
+    store.updateSettings({ quality });
+    if (!this.currentSong || this.currentSong.localUrl) return;
+    const resumeAt = this.audio.currentTime || 0;
+    const wasPlaying = !this.audio.paused;
+    this.loading = true;
+    this.dispatchEvent(new Event('state'));
+    try {
+      const resolved = await resolvePlayUrl(this.currentSong, quality, true);
+      this.currentMeta = resolved;
+      this.audio.src = resolved.url;
+      this.audio.currentTime = resumeAt;
+      if (wasPlaying) await this.audio.play();
+      this.loading = false;
+      this.dispatchEvent(new Event('track'));
+      this.dispatchEvent(new Event('state'));
+    } catch (err) {
+      this.loading = false;
+      this.dispatchEvent(new Event('state'));
+      this.dispatchEvent(new CustomEvent('error', { detail: `切换音质失败: ${err.message}` }));
+    }
+  }
+
+  play() {
+    if (!this.audio.src) {
+      if (store.state.queue.length) {
+        const idx = Math.max(0, store.state.queueIndex);
+        this.playSong(store.state.queue[idx]);
+      }
+      return;
+    }
+    this.audio.play().catch((err) => {
+      this.dispatchEvent(new CustomEvent('error', { detail: `播放被浏览器阻止: ${err.message}` }));
+    });
+  }
+
+  pause() {
+    this.audio.pause();
+  }
+
+  togglePlay() {
+    if (this.audio.paused) this.play();
+    else this.pause();
+  }
+
+  seek(seconds) {
+    if (!Number.isFinite(seconds)) return;
+    const dur = this.duration;
+    this.audio.currentTime = Math.max(0, Math.min(seconds, dur || seconds));
+    this._syncLyricIndex(true);
+    this.dispatchEvent(new Event('time'));
+  }
+
+  setVolume(val) {
+    const v = Math.max(0, Math.min(1, Number(val)));
+    this.audio.volume = v;
+    this.audio.muted = v === 0;
+    store.updateSettings({ volume: v });
+    this.dispatchEvent(new Event('state'));
+  }
+
+  toggleMute() {
+    this.audio.muted = !this.audio.muted;
+    this.dispatchEvent(new Event('state'));
+  }
+
+  adjustLyricOffset(deltaSec) {
+    this.lyricOffset = Math.round((this.lyricOffset + deltaSec) * 10) / 10;
+    this._syncLyricIndex(true);
+    this.dispatchEvent(new Event('lyrics-offset'));
+  }
+
+  resetLyricOffset() {
+    this.lyricOffset = 0;
+    this._syncLyricIndex(true);
+    this.dispatchEvent(new Event('lyrics-offset'));
+  }
+
+  next(auto = false) {
+    const q = store.state.queue;
+    if (!q.length) return;
+    let nextIdx;
+    if (store.state.settings.playMode === 'shuffle' && q.length > 1) {
+      do {
+        nextIdx = Math.floor(Math.random() * q.length);
+      } while (nextIdx === store.state.queueIndex);
+    } else {
+      nextIdx = (store.state.queueIndex + 1) % q.length;
+    }
+    store.state.queueIndex = nextIdx;
+    store.emit('queue');
+    this.playSong(q[nextIdx]);
+  }
+
+  prev() {
+    const q = store.state.queue;
+    if (!q.length) return;
+    if (this.audio.currentTime > 4) {
+      this.seek(0);
+      return;
+    }
+    const prevIdx = (store.state.queueIndex - 1 + q.length) % q.length;
+    store.state.queueIndex = prevIdx;
+    store.emit('queue');
+    this.playSong(q[prevIdx]);
+  }
+
+  cyclePlayMode() {
+    const order = ['list', 'one', 'shuffle'];
+    const cur = store.state.settings.playMode || 'list';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    store.updateSettings({ playMode: next });
+    return next;
+  }
+
+  get isPlaying() {
+    return !this.audio.paused && !this.audio.ended && Boolean(this.audio.src);
+  }
+
+  get currentTime() {
+    return this.audio.currentTime || 0;
+  }
+
+  get duration() {
+    if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) return this.audio.duration;
+    return Number(this.currentSong?.duration) || 0;
+  }
+
+  get currentLyricText() {
+    if (this.activeLrcIndex >= 0 && this.lrcLines[this.activeLrcIndex]) {
+      return this.lrcLines[this.activeLrcIndex].text;
+    }
+    return '';
+  }
+
+  _syncLyricIndex(force = false) {
+    const idx = findActiveLyricIndex(this.lrcLines, this.currentTime, this.lyricOffset);
+    if (force || idx !== this.activeLrcIndex) {
+      this.activeLrcIndex = idx;
+      this.dispatchEvent(new Event('lyric-line'));
+    }
+  }
+
+  // --- Cyber Frequency Spectrum Visualizer ---
+  registerVisualizerCanvas(canvas) {
+    if (canvas) this._canvases.add(canvas);
+  }
+
+  _startVisualizerLoop() {
+    const render = () => {
+      this._rafId = requestAnimationFrame(render);
+      if (!store.state.settings.visualizer) return;
+
+      const active = this.isPlaying;
+      const vol = this.audio.muted ? 0.1 : Math.max(0.25, this.audio.volume);
+      if (active) this._phase += 0.075;
+
+      const count = this._bars.length;
+      for (let i = 0; i < count; i++) {
+        let target = 0.04;
+        if (active) {
+          const norm = i / count;
+          const bass = Math.exp(-norm * 3.8) * (0.55 + 0.45 * Math.sin(this._phase * 2.1 + i * 0.25));
+          const mid = Math.sin(this._phase * 1.45 + i * 0.48) * 0.35 + 0.35;
+          const high = Math.cos(this._phase * 3.1 - i * 0.85) * 0.22 + 0.22;
+          const pulse = Math.pow(Math.sin(this._phase * 0.9) * 0.5 + 0.5, 2) * 0.28;
+          target = Math.min(1, (bass * 0.52 + mid * 0.38 + high * 0.22 + pulse) * vol);
+        }
+        this._bars[i] += (target - this._bars[i]) * (active ? 0.22 : 0.1);
+        if (this._bars[i] > this._peaks[i]) this._peaks[i] = this._bars[i];
+        else this._peaks[i] = Math.max(this._bars[i], this._peaks[i] - 0.012);
+      }
+
+      for (const canvas of this._canvases) {
+        if (!canvas.isConnected || canvas.offsetParent === null) continue;
+        this._drawCanvas(canvas);
+      }
+    };
+    this._rafId = requestAnimationFrame(render);
+  }
+
+  _drawCanvas(canvas) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const bars = w < 260 ? 28 : 42;
+    const gap = 3;
+    const barW = Math.max(2, (w - gap * (bars - 1)) / bars);
+
+    const grad = ctx.createLinearGradient(0, h, w, 0);
+    grad.addColorStop(0, '#00f0ff');
+    grad.addColorStop(0.55, '#7c5cff');
+    grad.addColorStop(1, '#f43f5e');
+
+    for (let i = 0; i < bars; i++) {
+      const idx = Math.floor((i / bars) * this._bars.length);
+      const val = this._bars[idx];
+      const peak = this._peaks[idx];
+      const bh = Math.max(3, val * (h - 8));
+      const x = i * (barW + gap);
+      const y = h - bh;
+
+      ctx.fillStyle = grad;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.roundRect(x, y, barW, bh, 2);
+      ctx.fill();
+
+      // Glowing peak cap
+      const py = Math.max(2, h - peak * (h - 8) - 3);
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#e0faff';
+      ctx.fillRect(x, py, barW, 2);
+    }
+    ctx.restore();
+  }
+}
+
+export const player = new AudioEngine();

@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#06080f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AetherSound" />
+  <meta name="referrer" content="no-referrer" />
+  <title>AETHER SOUND · 极光无损音乐空间</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <!-- Ambient Background Layers -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+    <div class="ambient-grid"></div>
+  </div>
+
+  <!-- Main Application Shell -->
+  <div class="app-shell" id="appShell">
+    <!-- Left Sidebar (Desktop) -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none">
+            <circle cx="18" cy="18" r="16" stroke="url(#bGrad)" stroke-width="1.8" stroke-dasharray="6 4"/>
+            <path d="M14 23V12.5L25 10V20.5" stroke="url(#bGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="11.5" cy="23.5" r="2.8" fill="#00f0ff"/>
+            <circle cx="22.5" cy="21" r="2.8" fill="#8b5cf6"/>
+            <defs>
+              <linearGradient id="bGrad" x1="0" y1="0" x2="36" y2="36">
+                <stop stop-color="#00f0ff"/>
+                <stop offset="1" stop-color="#8b5cf6"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">AETHER SOUND</span>
+          <span class="brand-sub" id="proxyStatusBadge">
+            <i class="status-dot"></i>
+            <span id="proxyStatusText">检测引擎中...</span>
+          </span>
+        </div>
+      </div>
+
+      <nav class="nav-group" aria-label="主导航">
+        <div class="nav-label">CONSOLE // 控制台</div>
+        <button class="nav-item active" data-view="discover">
+          <span class="nav-icon" data-icon="compass"></span>
+          <span>探索与搜索</span>
+        </button>
+        <button class="nav-item" data-view="favorites">
+          <span class="nav-icon" data-icon="heart"></span>
+          <span>我喜欢的音乐</span>
+          <span class="nav-badge" id="navFavCount">0</span>
+        </button>
+        <button class="nav-item" data-view="manager">
+          <span class="nav-icon" data-icon="layers"></span>
+          <span>歌曲管理</span>
+          <span class="nav-badge" id="navLibCount">0</span>
+        </button>
+        <button class="nav-item" data-view="queue">
+          <span class="nav-icon" data-icon="queue"></span>
+          <span>播放队列</span>
+          <span class="nav-badge" id="navQueueCount">0</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon" data-icon="settings"></span>
+          <span>引擎与云同步</span>
+        </button>
+      </nav>
+
+      <div class="nav-group playlists-nav">
+        <div class="nav-label-row">
+          <span class="nav-label">PLAYLISTS // 我的歌单</span>
+          <button class="icon-btn tiny" id="btnNewPlaylistSidebar" title="新建歌单" aria-label="新建歌单">+</button>
+        </div>
+        <div class="sidebar-playlists" id="sidebarPlaylists"></div>
+      </div>
+    </aside>
+
+    <!-- Center Workspace -->
+    <main class="main-stage">
+      <!-- Top Search Bar -->
+      <header class="topbar">
+        <div class="mobile-brand-mini">
+          <span class="mobile-brand-dot"></span>
+          <span>AETHER</span>
+        </div>
+        <form class="search-bar" id="searchForm">
+          <select id="platformSelect" class="platform-select" aria-label="切换音源"></select>
+          <div class="search-input-wrap">
+            <span class="search-icon" data-icon="search"></span>
+            <input
+              type="search"
+              id="searchInput"
+              placeholder="搜索歌名、歌手、专辑，或粘贴酷我/网易链接..."
+              autocomplete="off"
+            />
+            <button type="button" class="clear-search-btn hidden" id="clearSearchBtn" aria-label="清空">×</button>
+          </div>
+          <button type="submit" class="btn btn-primary search-submit">搜索</button>
+        </form>
+        <div class="topbar-actions">
+          <button class="icon-btn" id="btnImportLocalQuick" title="导入本地音频/歌词" aria-label="导入本地音频">
+            <span data-icon="upload"></span>
+          </button>
+          <button class="icon-btn" id="btnToggleLyricPanel" title="开关右侧歌词面板" aria-label="开关右侧歌词面板">
+            <span data-icon="lyrics"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Dynamic View Content -->
+      <div class="view-scroll" id="viewScroll">
+        <div class="view-container" id="viewContainer"></div>
+      </div>
+    </main>
+
+    <!-- Right Live Lyrics & Telemetry Panel (Desktop) -->
+    <aside class="lyrics-rail" id="lyricsRail">
+      <div class="rail-header">
+        <span class="rail-title">LIVE TELEMETRY // 同步歌词</span>
+        <div class="rail-actions">
+          <button class="icon-btn tiny" id="btnRailFullscreen" title="沉浸全屏歌词 (L)" aria-label="全屏歌词">
+            <span data-icon="expand"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="rail-disc-section">
+        <div class="holo-disc" id="railDisc">
+          <img id="railCover" src="" alt="专辑封面" />
+          <div class="holo-ring"></div>
+          <div class="holo-core"></div>
+        </div>
+        <div class="rail-track-meta">
+          <div class="rail-track-title truncate" id="railTitle">等待音频接入</div>
+          <div class="rail-track-artist truncate" id="railArtist">搜索或选择曲目开始播放</div>
+          <div class="rail-telemetry-pills">
+            <span class="tele-pill" id="railQualityPill">READY</span>
+            <span class="tele-pill muted" id="railSourcePill">FLAC ENGINE</span>
+          </div>
+        </div>
+        <canvas class="spectrum-canvas" id="railSpectrum"></canvas>
+      </div>
+
+      <div class="rail-lyric-tools">
+        <button class="chip-btn tiny" id="btnOffsetMinus" title="歌词提前 0.5 秒">-0.5s</button>
+        <button class="chip-btn tiny" id="btnOffsetReset" title="重置歌词偏移"><span id="railOffsetLabel">0.0s</span></button>
+        <button class="chip-btn tiny" id="btnOffsetPlus" title="歌词延后 0.5 秒">+0.5s</button>
+        <div class="spacer"></div>
+        <button class="chip-btn tiny" id="btnCopyLrc" title="复制全部歌词">复制</button>
+        <button class="chip-btn tiny" id="btnDownloadLrcRail" title="下载 LRC 歌词文件">LRC ↓</button>
+      </div>
+
+      <div class="lyrics-viewport" id="railLyricsViewport">
+        <div class="lyrics-empty">
+          <p>播放音乐后将自动同步滚动歌词</p>
+          <span>点击任意歌词行可精准跳转进度</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Mobile Mini Player (visible on mobile above bottom tabs) -->
+  <div class="mobile-mini-player" id="mobileMiniPlayer">
+    <div class="mini-progress-bar"><div class="mini-progress-fill" id="miniProgressFill"></div></div>
+    <div class="mini-player-inner">
+      <div class="mini-track-tap" id="miniTrackTap">
+        <img class="mini-cover" id="miniCover" src="" alt="" />
+        <div class="mini-meta">
+          <div class="mini-title truncate" id="miniTitle">AETHER SOUND</div>
+          <div class="mini-lyric truncate" id="miniLyric">点击搜索，畅听无损音乐与同步歌词</div>
+        </div>
+      </div>
+      <div class="mini-controls">
+        <button class="icon-btn" id="btnMiniPlay" aria-label="播放/暂停"><span data-icon="play"></span></button>
+        <button class="icon-btn" id="btnMiniNext" aria-label="下一曲"><span data-icon="next"></span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Tab Bar -->
+  <nav class="mobile-tabs" id="mobileTabs" aria-label="移动端导航">
+    <button class="mobile-tab active" data-view="discover">
+      <span data-icon="compass"></span>
+      <span>发现</span>
+    </button>
+    <button class="mobile-tab" data-view="playlists-hub">
+      <span data-icon="heart"></span>
+      <span>歌单</span>
+    </button>
+    <button class="mobile-tab" data-view="manager">
+      <span data-icon="layers"></span>
+      <span>管理</span>
+    </button>
+    <button class="mobile-tab" data-view="settings">
+      <span data-icon="settings"></span>
+      <span>设置</span>
+    </button>
+  </nav>
+
+  <!-- Desktop Persistent Player Dock -->
+  <footer class="player-dock" id="playerDock">
+    <div class="dock-progress-wrap" id="dockProgressWrap" role="slider" aria-label="播放进度" tabindex="0">
+      <div class="dock-progress-bg">
+        <div class="dock-progress-fill" id="dockProgressFill"></div>
+        <div class="dock-progress-thumb" id="dockProgressThumb"></div>
+      </div>
+    </div>
+
+    <div class="dock-content">
+      <div class="dock-left">
+        <button class="dock-cover-btn" id="dockCoverBtn" title="展开沉浸歌词界面">
+          <img id="dockCover" src="" alt="" />
+          <span class="cover-expand-hint" data-icon="expand"></span>
+        </button>
+        <div class="dock-info">
+          <div class="dock-title-row">
+            <span class="dock-title truncate" id="dockTitle">未选择曲目</span>
+            <button class="quality-badge-btn" id="dockQualityBtn" title="点击切换播放音质">320K</button>
+          </div>
+          <div class="dock-sub-row">
+            <span class="dock-artist truncate" id="dockArtist">AETHER SOUND</span>
+            <span class="dock-live-lyric truncate" id="dockLiveLyric"></span>
+          </div>
+        </div>
+        <button class="icon-btn like-btn" id="btnDockLike" title="收藏歌曲" aria-label="收藏歌曲">
+          <span data-icon="heart"></span>
+        </button>
+      </div>
+
+      <div class="dock-center">
+        <button class="icon-btn" id="btnDockMode" title="切换播放模式" aria-label="播放模式">
+          <span data-icon="repeat"></span>
+        </button>
+        <button class="icon-btn" id="btnDockPrev" title="上一曲" aria-label="上一曲">
+          <span data-icon="prev"></span>
+        </button>
+        <button class="play-orb" id="btnDockPlay" title="播放/暂停 (Space)" aria-label="播放/暂停">
+          <span data-icon="play"></span>
+        </button>
+        <button class="icon-btn" id="btnDockNext" title="下一曲" aria-label="下一曲">
+          <span data-icon="next"></span>
+        </button>
+        <span class="time-readout" id="dockTime">00:00 / 00:00</span>
+      </div>
+
+      <div class="dock-right">
+        <button class="icon-btn" id="btnDockDownload" title="下载当前歌曲/歌词" aria-label="下载">
+          <span data-icon="download"></span>
+        </button>
+        <button class="icon-btn" id="btnDockAddPl" title="加入歌单" aria-label="加入歌单">
+          <span data-icon="folderPlus"></span>
+        </button>
+        <button class="icon-btn" id="btnDockQueue" title="播放队列" aria-label="播放队列">
+          <span data-icon="queue"></span>
+        </button>
+        <button class="icon-btn" id="btnDockFullscreen" title="沉浸全屏歌词 (L)" aria-label="全屏歌词">
+          <span data-icon="lyrics"></span>
+        </button>
+        <div class="volume-control">
+          <button class="icon-btn tiny" id="btnDockMute" title="静音" aria-label="静音">
+            <span data-icon="volume"></span>
+          </button>
+          <input type="range" id="dockVolume" min="0" max="1" step="0.01" value="0.85" aria-label="音量" />
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Immersive Full-Screen Player & Synced Lyrics Overlay (Desktop & Mobile) -->
+  <div class="immersive-stage" id="immersiveStage" aria-hidden="true">
+    <div class="immersive-backdrop" id="immersiveBackdrop"></div>
+    <div class="immersive-scrim"></div>
+
+    <div class="immersive-inner">
+      <header class="immersive-header">
+        <button class="icon-btn" id="btnCloseImmersive" aria-label="收起播放器">
+          <span data-icon="chevronDown"></span>
+        </button>
+        <div class="immersive-header-meta">
+          <span class="immersive-kicker">NOW PLAYING // 沉浸声场</span>
+          <span class="immersive-header-title truncate" id="immHeaderTitle">AETHER SOUND</span>
+        </div>
+        <div class="immersive-mobile-switch">
+          <button class="seg-btn active" data-imm-tab="disc">唱片</button>
+          <button class="seg-btn" data-imm-tab="lyrics">歌词</button>
+        </div>
+        <button class="icon-btn" id="btnImmDownload" title="下载音乐与歌词" aria-label="下载">
+          <span data-icon="download"></span>
+        </button>
+      </header>
+
+      <div class="immersive-body" id="immersiveBody" data-mobile-tab="disc">
+        <!-- Left: Holographic Cover + Visualizer -->
+        <section class="imm-visual-pane" id="immVisualPane">
+          <div class="imm-disc-wrap" id="immDiscWrap" title="移动端轻点切换歌词">
+            <div class="imm-disc" id="immDisc">
+              <img id="immCover" src="" alt="封面" />
+              <div class="imm-disc-glow"></div>
+            </div>
+          </div>
+          <div class="imm-track-info">
+            <h2 class="imm-title truncate" id="immTitle">等待播放</h2>
+            <p class="imm-artist truncate" id="immArtist">AETHER SOUND</p>
+            <div class="imm-badges">
+              <button class="tele-pill clickable" id="immQualityBtn">320K</button>
+              <span class="tele-pill muted" id="immAlbumPill">无损声场</span>
+            </div>
+          </div>
+          <canvas class="spectrum-canvas tall" id="immSpectrum"></canvas>
+        </section>
+
+        <!-- Right: Full Synced Lyrics -->
+        <section class="imm-lyrics-pane" id="immLyricsPane">
+          <div class="imm-lyrics-tools">
+            <span class="tele-pill muted">LRC SYNC</span>
+            <div class="imm-offset-group">
+              <button class="chip-btn tiny" id="btnImmOffsetMinus">-0.5s</button>
+              <button class="chip-btn tiny" id="btnImmOffsetReset"><span id="immOffsetLabel">0.0s</span></button>
+              <button class="chip-btn tiny" id="btnImmOffsetPlus">+0.5s</button>
+            </div>
+            <button class="chip-btn tiny" id="btnImmDownloadLrc">下载 LRC</button>
+          </div>
+          <div class="lyrics-viewport large" id="immLyricsViewport">
+            <div class="lyrics-empty">
+              <p>暂无歌词</p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer class="immersive-footer">
+        <div class="imm-seek-row">
+          <span class="time-mono" id="immTimeCur">00:00</span>
+          <div class="imm-seek-track" id="immSeekTrack">
+            <div class="imm-seek-fill" id="immSeekFill"></div>
+            <div class="imm-seek-thumb" id="immSeekThumb"></div>
+          </div>
+          <span class="time-mono" id="immTimeDur">00:00</span>
+        </div>
+        <div class="imm-controls-row">
+          <button class="icon-btn" id="btnImmMode" aria-label="播放模式"><span data-icon="repeat"></span></button>
+          <button class="icon-btn" id="btnImmLike" aria-label="收藏"><span data-icon="heart"></span></button>
+          <button class="icon-btn large" id="btnImmPrev" aria-label="上一曲"><span data-icon="prev"></span></button>
+          <button class="play-orb large" id="btnImmPlay" aria-label="播放/暂停"><span data-icon="play"></span></button>
+          <button class="icon-btn large" id="btnImmNext" aria-label="下一曲"><span data-icon="next"></span></button>
+          <button class="icon-btn" id="btnImmAddPl" aria-label="加入歌单"><span data-icon="folderPlus"></span></button>
+          <button class="icon-btn" id="btnImmQueue" aria-label="队列"><span data-icon="queue"></span></button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="localAudioInput" accept="audio/*,.flac,.mp3,.wav,.m4a,.ogg,.lrc" multiple hidden />
+  <input type="file" id="importJsonInput" accept="application/json,.json" hidden />
+
+  <!-- Modal Container -->
+  <div class="modal-backdrop hidden" id="modalBackdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" id="modalCard">
+      <div class="modal-header">
+        <h3 id="modalTitle">提示</h3>
+        <button class="icon-btn tiny" id="modalCloseBtn" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
