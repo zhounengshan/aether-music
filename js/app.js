@@ -485,6 +485,7 @@ async function executeSearch(rawInput, opts = {}) {
 }
 
 async function fetchSearchPage(page) {
+  if (page > 1 && (ui.searchLoading || ui.searchLoadingMore || !ui.searchHasMore)) return;
   if (page === 1) ui.searchLoading = true;
   else ui.searchLoadingMore = true;
   renderView();
@@ -496,7 +497,7 @@ async function fetchSearchPage(page) {
         platform: ui.searchPlatform,
         keyword: ui.searchQuery,
         page,
-        size: 20,
+        size: 30,
       });
     } else {
       res = await fetchCollection({
@@ -507,15 +508,29 @@ async function fetchSearchPage(page) {
         size: 30,
       });
     }
-    ui.searchResults = page === 1 ? res.list : [...ui.searchResults, ...res.list];
+    if (page === 1) {
+      ui.searchResults = res.list;
+    } else {
+      const seen = new Set(ui.searchResults.map((s) => getSongKey(s)));
+      const fresh = res.list.filter((s) => {
+        const k = getSongKey(s);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      ui.searchResults = [...ui.searchResults, ...fresh];
+      if (!fresh.length) res.hasMore = false;
+    }
     ui.searchTotal = res.total;
     ui.searchPage = page;
-    ui.searchHasMore = res.hasMore;
+    ui.searchHasMore = Boolean(res.hasMore);
     if (page === 1) ui.searchCollectionInfo = res.info;
     ui.searchError = '';
   } catch (err) {
-    ui.searchError = err.message || '请求出错';
-    toast(ui.searchError, 'error');
+    if (page === 1) {
+      ui.searchError = err.message || '请求出错';
+    }
+    toast(err.message || '加载更多失败，请稍后重试', 'error');
   } finally {
     ui.searchLoading = false;
     ui.searchLoadingMore = false;
@@ -847,7 +862,13 @@ function renderDiscoverView(root) {
       <div class="section-header">
         <h3 class="section-title">
           ${cat ? `${esc(cat.title)} · ${esc(ui.searchQuery)}` : ui.searchType === 'search' ? `搜索「${esc(ui.searchQuery)}」` : '解析结果'}
-          ${ui.searchTotal !== null ? `<span class="count-pill">${ui.searchTotal} 首</span>` : ''}
+          ${
+            ui.searchResults.length
+              ? `<span class="count-pill">${
+                  ui.searchHasMore ? `已加载 ${ui.searchResults.length} 首+` : `${ui.searchResults.length} 首`
+                }</span>`
+              : ''
+          }
         </h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${
@@ -2688,6 +2709,26 @@ function init() {
       player.seek(player.currentTime - 5);
     }
   });
+
+  // Smooth infinite scroll auto-pagination for search results (throttled)
+  (() => {
+    const scroller = $('#viewScroll');
+    let lastAutoLoad = 0;
+    scroller?.addEventListener(
+      'scroll',
+      () => {
+        if (ui.view !== 'discover' || !ui.searchResults.length || !ui.searchHasMore) return;
+        if (ui.searchLoading || ui.searchLoadingMore) return;
+        const nearBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 240;
+        const now = Date.now();
+        if (nearBottom && now - lastAutoLoad > 1200) {
+          lastAutoLoad = now;
+          fetchSearchPage(ui.searchPage + 1);
+        }
+      },
+      { passive: true }
+    );
+  })();
 
   // Initial render & health check
   renderSidebar();

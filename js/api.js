@@ -295,8 +295,8 @@ async function searchMetingNetease({ keyword }) {
 
   return {
     list,
-    total: list.length,
-    hasMore: false,
+    total: null,
+    hasMore: list.length >= 20,
     info: null,
   };
 }
@@ -510,7 +510,7 @@ async function searchSinglePlatform({ platform, keyword, page = 1, size = 20 }) 
 /**
  * Unified Multi-Source Aggregated Search with 5-min cache & zero rate-limit bursts!
  */
-export async function searchSongs({ platform = 'auto', keyword, page = 1, size = 20 }) {
+export async function searchSongs({ platform = 'auto', keyword, page = 1, size = 30 }) {
   const cacheKey = `${_hasProxy ? 'h' : 'd'}:${platform}:${keyword}:${page}`;
   const cached = _searchMemCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < SEARCH_MEM_TTL) {
@@ -522,8 +522,8 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
     result = await searchSinglePlatform({ platform, keyword, page, size });
   } else if (!_hasProxy) {
     // Pure GitHub Pages Direct Mode:
-    // Page 1: Use ultra-reliable Meting API first (1 request = 30 tracks + covers + LRC!)
-    // Automatic seamless fallback to GD Studio if Meting fails or page > 1
+    // Page 1: Meting API (30 tracks + instant covers + LRC URLs) with hasMore=true
+    // Page 2+: Seamless unlimited pagination via GD Studio (30 tracks/page)
     if (page === 1) {
       try {
         result = await searchMetingNetease({ keyword });
@@ -538,7 +538,11 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
         }
       }
     } else {
-      result = await searchGdSingle({ source: 'netease', keyword, page, size });
+      try {
+        result = await searchGdSingle({ source: 'netease', keyword, page, size });
+      } catch {
+        result = await searchGdSingle({ source: 'joox', keyword, page, size });
+      }
     }
   } else {
     // Hybrid Proxy Mode (Vercel / Local): Kuwo FLAC + Meting NetEase
