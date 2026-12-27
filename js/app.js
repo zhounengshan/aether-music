@@ -11,6 +11,7 @@ import {
   getQuarkShare,
   getSongKey,
   getSourceLabel,
+  hydrateCoversForList,
   normalizeCover,
   parseMusicLink,
   pingProxy,
@@ -255,13 +256,14 @@ async function checkProxyHealth(silent = true) {
   if (res.ok) {
     badge.classList.add('online');
     const labelMap = {
+      'direct-cors': 'DIRECT ENGINE',
       'local-python': 'LOCAL ENGINE',
       vercel: 'VERCEL EDGE',
       'cloudflare-pages': 'CF PAGES',
       'cloudflare-worker': 'CF WORKER',
     };
-    text.textContent = `${labelMap[res.provider] || 'PROXY'} ONLINE`;
-    if (mobPill) mobPill.textContent = '无损音源在线';
+    text.textContent = `${labelMap[res.provider] || 'ENGINE'} ONLINE`;
+    if (mobPill) mobPill.textContent = res.provider === 'direct-cors' ? '免代理直连在线' : '无损音源在线';
     if (!silent) toast(`代理连接正常 (${res.provider})`, 'success');
   } else {
     badge.classList.add('offline');
@@ -901,6 +903,10 @@ function renderDiscoverView(root) {
   if (mount) {
     mount.innerHTML = renderTrackListHTML(ui.searchResults, { listContextId: 'search' });
     bindTrackListEvents(mount, ui.searchResults);
+    hydrateCoversForList(ui.searchResults, (key, url) => {
+      const img = mount.querySelector(`.track-row[data-key="${CSS.escape(key)}"] .track-cover-wrap img`);
+      if (img) img.src = url;
+    });
   }
 
   const playable = ui.searchResults.filter((s) => s.platform !== 'quark');

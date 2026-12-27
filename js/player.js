@@ -1,6 +1,6 @@
 // Aether Sound — Audio Engine, Media Session & Cyber Spectrum Visualizer
 
-import { findPlayableFailover, getSongKey, getSourceLabel, normalizeCover, resolveLyric, resolvePlayUrl } from './api.js';
+import { findPlayableFailover, getSongKey, getSourceLabel, normalizeCover, resolveLyric, resolvePlayUrl, resolveSongCover } from './api.js';
 import { findActiveLyricIndex, parseLrc } from './lyrics.js';
 import { store } from './store.js';
 
@@ -168,8 +168,9 @@ export class AudioEngine extends EventTarget {
       this.dispatchEvent(new Event('track'));
       this.dispatchEvent(new Event('state'));
 
-      // Load lyrics concurrently without blocking audio start
+      // Load lyrics & HD cover concurrently without blocking audio start
       this._loadLyricsFor(this.currentSong, token);
+      this._loadCoverFor(this.currentSong, token);
     } catch (err) {
       if (token !== this._playToken) return;
       await this._attemptFailover(token, err.message || '当前音源不可用');
@@ -243,12 +244,26 @@ export class AudioEngine extends EventTarget {
       if (!this.lrcLines.length) {
         this._loadLyricsFor(this.currentSong, token);
       }
+      this._loadCoverFor(this.currentSong, token);
     } catch (err) {
       if (token !== this._playToken) return;
       this.loading = false;
       this.dispatchEvent(new Event('state'));
       this.dispatchEvent(new CustomEvent('error', { detail: err.message || '暂无可播放的曲源' }));
     }
+  }
+
+  async _loadCoverFor(song, token) {
+    if (!song || (song.pic_url && song.pic_url.startsWith('http'))) return;
+    try {
+      const url = await resolveSongCover(song, 500);
+      if (token !== this._playToken || !url || !url.startsWith('http')) return;
+      if (this.currentSong) {
+        this.currentSong.pic_url = url;
+        this._updateMediaSessionMetadata(this.currentSong);
+        this.dispatchEvent(new Event('track'));
+      }
+    } catch {}
   }
 
   async _loadLyricsFor(song, token) {

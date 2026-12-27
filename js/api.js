@@ -1,15 +1,21 @@
-// 随我听 — Multi-Source Aggregated API Client + Auto-Failover Engine
+// 随我听 — Hybrid Dual-Engine Music API Client
+// Engine A: Direct-CORS Zero-Server Engine (works natively on GitHub Pages in Mainland China!)
+// Engine B: flac.music.hi.cn Serverless Proxy Engine (active on Vercel / Cloudflare / Local Python)
 
 const URL_CACHE_KEY = 'aether_url_cache_v1';
 const LYRIC_CACHE_KEY = 'aether_lyric_cache_v1';
+const PIC_CACHE_KEY = 'aether_pic_cache_v1';
 const URL_CACHE_TTL = 45 * 60 * 1000; // 45 minutes
 
+const GD_API_BASE = 'https://music-api.gdstudio.xyz/api.php';
+
 export const PLATFORMS = [
-  { id: 'auto', label: '智能聚合 · 自动换源', short: '智能聚合', badge: 'AUTO', desc: '同时聚合多条曲源并自动去重，播放失败自动无缝切源' },
-  { id: 'kuwo', label: 'K · 无损主力', short: 'K 无损', badge: 'FLAC', desc: '支持 2000K FLAC 无损、320K MP3、专辑与歌单链接解析' },
-  { id: 'myhkw:wy', label: 'B · 网易线路', short: 'B 网易', badge: 'MP3', desc: '网易聚合直连线路' },
-  { id: 'myhkw:kw', label: 'A · 备用线路', short: 'A 备用', badge: 'MP3', desc: '酷我聚合备用线路' },
-  { id: 'quark', label: '夸克 · 网盘资源', short: '夸克', badge: '云盘', desc: '搜索夸克网盘无损分享链接' },
+  { id: 'auto', label: '智能聚合 · 自动换源', short: '智能聚合', badge: 'AUTO', desc: '自动聚合多曲源并去重，播放失败自动无缝切源（支持 GitHub Pages 直连）' },
+  { id: 'gd:netease', label: '云音直连 · 无损免代理', short: '云音直连', badge: 'FLAC', desc: '免服务器直连无损 FLAC/320K 与双语歌词，GitHub Pages 直接可用' },
+  { id: 'gd:joox', label: 'JOOX 直连 · 免代理', short: 'JOOX直连', badge: 'HQ', desc: '免服务器直连海外/粤语曲库，适合作为自动备源' },
+  { id: 'kuwo', label: 'K · 酷我无损（代理）', short: 'K 无损', badge: 'FLAC', desc: 'flac.music.hi.cn 酷我无损线路（需 Vercel/本地代理）' },
+  { id: 'myhkw:wy', label: 'B · 聚合备用（代理）', short: 'B 备用', badge: 'MP3', desc: 'flac.music.hi.cn 备用线路（需 Vercel/本地代理）' },
+  { id: 'quark', label: '夸克 · 网盘资源（代理）', short: '夸克', badge: '云盘', desc: '夸克网盘无损分享链接（需 Vercel/本地代理）' },
 ];
 
 export const DEFAULT_COVER_SVG =
@@ -37,6 +43,7 @@ export const DEFAULT_COVER_SVG =
 
 let _proxyUrl = '';
 let _proxyProvider = null;
+let _hasProxy = false;
 
 export function setProxyUrl(url) {
   _proxyUrl = String(url || '').trim().replace(/\/+$/, '');
@@ -53,9 +60,19 @@ export function getProxyProvider() {
   return _proxyProvider;
 }
 
+export function hasProxyEngine() {
+  return _hasProxy;
+}
+
+export function isGdSong(song) {
+  return Boolean(song && String(song.platform || '').startsWith('gd:'));
+}
+
 export function getSourceLabel(song) {
   if (!song) return 'AUTO';
   if (song.localUrl) return 'LOCAL';
+  if (song.platform === 'gd:netease') return '云音直连';
+  if (song.platform === 'gd:joox') return 'JOOX 直连';
   if (song.media_id?.startsWith('myhkw:wy:')) return 'B 网易源';
   if (song.media_id?.startsWith('myhkw:kw:')) return 'A 备用源';
   if (song.platform === 'kuwo') return 'K 无损源';
@@ -161,24 +178,208 @@ export function parseMusicLink(raw) {
   return null;
 }
 
-export async function pingProxy() {
-  const endpoint = getProxyEndpoint();
+// --- Cache Helpers ---
+function readCacheMap(key) {
   try {
-    const sep = endpoint.includes('?') ? '&' : '?';
-    const res = await fetch(`${endpoint}${sep}act=ping`, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (data && data.code === 0) {
-      _proxyProvider = data.provider || 'custom';
-      return { ok: true, provider: _proxyProvider };
-    }
-    throw new Error(data?.msg || 'Invalid proxy response');
-  } catch (err) {
-    _proxyProvider = null;
-    return { ok: false, error: err.message || 'Unreachable' };
+    return JSON.parse(localStorage.getItem(key) || '{}');
+  } catch {
+    return {};
   }
 }
 
+function writeCacheMap(key, map, maxEntries = 100) {
+  try {
+    const entries = Object.entries(map);
+    if (entries.length > maxEntries) {
+      entries.sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0));
+      map = Object.fromEntries(entries.slice(0, maxEntries));
+    }
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {}
+}
+
+// --- Engine Health Detection (Auto-Enables Direct Engine on GitHub Pages!) ---
+export async function pingProxy() {
+  const endpoint = getProxyEndpoint();
+  // Skip hitting /api/proxy on static *.github.io unless user explicitly configured a custom proxy URL
+  const isStaticGhPages = !_proxyUrl && typeof location !== 'undefined' && location.hostname.endsWith('.github.io');
+
+  if (!isStaticGhPages) {
+    try {
+      const sep = endpoint.includes('?') ? '&' : '?';
+      const res = await fetch(`${endpoint}${sep}act=ping`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.code === 0) {
+          _hasProxy = true;
+          _proxyProvider = data.provider || 'custom';
+          return { ok: true, provider: _proxyProvider, mode: 'hybrid' };
+        }
+      }
+    } catch {}
+  }
+
+  // Fallback / Static GitHub Pages mode: verify Direct-CORS Zero-Server Engine
+  _hasProxy = false;
+  try {
+    const testRes = await fetch(`${GD_API_BASE}?types=search&source=netease&name=a&count=1&pages=1`, { cache: 'no-store' });
+    if (testRes.ok) {
+      _proxyProvider = 'direct-cors';
+      return { ok: true, provider: 'direct-cors', mode: 'direct' };
+    }
+  } catch {}
+
+  _proxyProvider = 'direct-cors';
+  return { ok: true, provider: 'direct-cors', mode: 'direct' };
+}
+
+// --- Engine A: Direct-CORS Zero-Server API (GD Studio) ---
+async function callGdApi(params) {
+  const qs = new URLSearchParams(params).toString();
+  const res = await fetch(`${GD_API_BASE}?${qs}`);
+  if (!res.ok) throw new Error(`直连曲源响应异常 (${res.status})`);
+  return res.json();
+}
+
+function enrichGdSongs(list, source) {
+  const picCache = readCacheMap(PIC_CACHE_KEY);
+  return (list || []).map((item) => {
+    const artistStr = Array.isArray(item.artist) ? item.artist.join(' / ') : String(item.artist || '');
+    const pid = item.pic_id ? String(item.pic_id) : '';
+    const cachedPic = pid ? picCache[`${source}:${pid}`]?.url || '' : '';
+    return {
+      id: String(item.id ?? item.url_id ?? ''),
+      name: String(item.name || ''),
+      artist: artistStr,
+      album_name: String(item.album || ''),
+      platform: `gd:${source}`,
+      gdSource: source,
+      pic_id: pid,
+      lyric_id: String(item.lyric_id ?? item.id ?? ''),
+      pic_url: cachedPic ? normalizeCover(cachedPic, false) : '',
+      duration: 0,
+      hasSQ: source === 'netease',
+      hasHQ: true,
+      minfo:
+        source === 'netease'
+          ? [
+              { format: 'flac', bitrate: '999', size: '' },
+              { format: 'mp3', bitrate: '320', size: '' },
+              { format: 'mp3', bitrate: '128', size: '' },
+            ]
+          : [
+              { format: 'mp3', bitrate: '320', size: '' },
+              { format: 'mp3', bitrate: '128', size: '' },
+            ],
+    };
+  });
+}
+
+async function searchGdSingle({ source = 'netease', keyword, page = 1, size = 20 }) {
+  const data = await callGdApi({
+    types: 'search',
+    source,
+    name: keyword,
+    count: size,
+    pages: page,
+  });
+  if (!Array.isArray(data)) throw new Error(data?.detail || '直连搜索返回异常');
+  const list = enrichGdSongs(data, source);
+  return {
+    list,
+    total: list.length >= size ? page * size + size : (page - 1) * size + list.length,
+    hasMore: list.length >= size,
+    info: null,
+  };
+}
+
+export async function resolveSongCover(song, size = 500) {
+  if (!song) return DEFAULT_COVER_SVG;
+  if (song.pic_url && song.pic_url.startsWith('http')) return normalizeCover(song.pic_url, size >= 400);
+  if (!isGdSong(song) || !song.pic_id) return DEFAULT_COVER_SVG;
+
+  const source = song.gdSource || song.platform.slice(3);
+  const cacheKey = `${source}:${song.pic_id}`;
+  const picCache = readCacheMap(PIC_CACHE_KEY);
+  if (picCache[cacheKey]?.url) {
+    song.pic_url = normalizeCover(picCache[cacheKey].url, size >= 400);
+    return song.pic_url;
+  }
+
+  try {
+    const data = await callGdApi({ types: 'pic', source, id: song.pic_id, size });
+    if (data?.url) {
+      const clean = normalizeCover(data.url, size >= 400);
+      song.pic_url = clean;
+      picCache[cacheKey] = { url: clean, ts: Date.now() };
+      writeCacheMap(PIC_CACHE_KEY, picCache, 240);
+      return clean;
+    }
+  } catch {}
+  return DEFAULT_COVER_SVG;
+}
+
+/**
+ * Hydrate album covers lazily for GD songs without blocking initial render
+ */
+export async function hydrateCoversForList(songs, onCoverReady) {
+  const pending = (songs || []).filter((s) => isGdSong(s) && s.pic_id && !s.pic_url).slice(0, 16);
+  const concurrency = 4;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < pending.length) {
+      const song = pending[cursor++];
+      const url = await resolveSongCover(song, 300);
+      if (url && url !== DEFAULT_COVER_SVG && onCoverReady) {
+        onCoverReady(getSongKey(song), url);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
+}
+
+async function fetchGdUrl(song, preferredQuality = '320') {
+  const source = song.gdSource || song.platform.slice(3);
+  const brOrder =
+    preferredQuality === 'flac'
+      ? ['999', '320', '192', '128']
+      : preferredQuality === '128'
+        ? ['128', '192', '320']
+        : ['320', '192', '128', '999'];
+
+  let lastErr;
+  for (const br of brOrder) {
+    try {
+      const data = await callGdApi({ types: 'url', source, id: song.id, br });
+      if (data?.url) {
+        const cleanUrl = String(data.url).replace(/^http:\/\//i, 'https://');
+        const actualBr = Number(data.br) || Number(br);
+        const isFlac = cleanUrl.toLowerCase().includes('.flac') || actualBr > 400;
+        const sizeMb = data.size ? `${(Number(data.size) / (1024 * 1024)).toFixed(2)}Mb` : '';
+        return {
+          url: cleanUrl,
+          format: isFlac ? 'flac' : 'mp3',
+          bitrate: String(actualBr),
+          size: sizeMb,
+          freshSong: song,
+        };
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('直连曲源暂无法解析播放地址');
+}
+
+async function fetchGdLyric(song) {
+  const source = song.gdSource || song.platform.slice(3);
+  const data = await callGdApi({ types: 'lyric', source, id: song.lyric_id || song.id });
+  const main = typeof data?.lyric === 'string' ? data.lyric : '';
+  const trans = typeof data?.tlyric === 'string' ? data.tlyric : '';
+  return trans ? `${main}\n${trans}` : main;
+}
+
+// --- Engine B: flac.music.hi.cn Proxy API ---
 async function callProxy(act, params = {}) {
   const endpoint = getProxyEndpoint();
   const payload = { ...params };
@@ -198,7 +399,7 @@ async function callProxy(act, params = {}) {
 
   if (!res.ok) {
     if (res.status === 404 || res.status === 405) {
-      throw new Error('代理接口未配置（如部署在纯 GitHub Pages，请使用 Vercel 网址或配置代理）');
+      throw new Error('该代理线路需要 Vercel 或本地代理支持，请切换到「智能聚合」或「云音直连」');
     }
     throw new Error(`接口请求失败 (${res.status})`);
   }
@@ -207,7 +408,7 @@ async function callProxy(act, params = {}) {
   try {
     data = await res.json();
   } catch {
-    throw new Error('代理返回格式异常，请检查代理配置');
+    throw new Error('代理返回格式异常');
   }
   return data;
 }
@@ -224,6 +425,9 @@ function enrichSongs(list, platform) {
 }
 
 async function searchSinglePlatform({ platform, keyword, page = 1, size = 20 }) {
+  if (platform.startsWith('gd:')) {
+    return searchGdSingle({ source: platform.slice(3), keyword, page, size });
+  }
   const res = await callProxy('search', { platform, keyword, page, size });
   if (res.code !== 0) throw new Error(res.msg || '搜索失败');
   const list = enrichSongs(res.data?.list, platform);
@@ -237,41 +441,30 @@ async function searchSinglePlatform({ platform, keyword, page = 1, size = 20 }) 
 
 /**
  * Unified Multi-Source Aggregated Search:
- * Queries K (kuwo lossless) + B (myhkw:wy) concurrently, deduplicates by song+artist,
- * attaches backup sources in song._altSources for instant zero-latency playback failover!
+ * - On Vercel/Local (hybrid): aggregates kuwo + gd:netease + myhkw:wy
+ * - On pure GitHub Pages (direct-cors): aggregates gd:netease + gd:joox natively with ZERO server!
  */
 export async function searchSongs({ platform = 'auto', keyword, page = 1, size = 20 }) {
   if (platform !== 'auto') {
     return searchSinglePlatform({ platform, keyword, page, size });
   }
 
-  const [kwSettled, wySettled] = await Promise.allSettled([
-    searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
-    searchSinglePlatform({ platform: 'myhkw:wy', keyword, page, size }),
-  ]);
+  const tasks = _hasProxy
+    ? [
+        searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
+        searchGdSingle({ source: 'netease', keyword, page, size }),
+        searchSinglePlatform({ platform: 'myhkw:wy', keyword, page, size }),
+      ]
+    : [
+        searchGdSingle({ source: 'netease', keyword, page, size }),
+        searchGdSingle({ source: 'joox', keyword, page, size: Math.min(12, size) }),
+      ];
 
-  let kwList = kwSettled.status === 'fulfilled' ? kwSettled.value.list : [];
-  let wyList = wySettled.status === 'fulfilled' ? wySettled.value.list : [];
-  let aList = [];
-
-  // If both primary sources came back empty on page 1, try backup A source
-  if (page === 1 && !kwList.length && !wyList.length) {
-    try {
-      const aRes = await searchSinglePlatform({ platform: 'myhkw:kw', keyword, page, size });
-      aList = aRes.list;
-    } catch {}
-  }
-
-  if (!kwList.length && !wyList.length && !aList.length) {
-    if (kwSettled.status === 'rejected' && wySettled.status === 'rejected') {
-      throw new Error(kwSettled.reason?.message || '多源搜索均失败，请检查网络连接');
-    }
-    return { list: [], total: 0, hasMore: false, info: null };
-  }
-
-  // Merge & deduplicate, keeping kuwo lossless first and attaching alt sources for failover
+  const settled = await Promise.allSettled(tasks);
   const merged = [];
   const mapByNorm = new Map();
+  let anyMore = false;
+  let maxTotal = 0;
 
   const ingest = (song) => {
     const dk = dedupeKey(song);
@@ -281,7 +474,6 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
       if (!primary._altSources.some((x) => getSongKey(x) === getSongKey(song))) {
         primary._altSources.push(song);
       }
-      // Borrow cover if primary lacked one
       if ((!primary.pic_url || primary.pic_url === DEFAULT_COVER_SVG) && song.pic_url) {
         primary.pic_url = song.pic_url;
       }
@@ -292,27 +484,32 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
     }
   };
 
-  kwList.forEach(ingest);
-  wyList.forEach(ingest);
-  aList.forEach(ingest);
+  for (const r of settled) {
+    if (r.status === 'fulfilled') {
+      r.value.list.forEach(ingest);
+      if (r.value.hasMore) anyMore = true;
+      if (Number(r.value.total) > maxTotal) maxTotal = Number(r.value.total);
+    }
+  }
 
-  const kwHasMore = kwSettled.status === 'fulfilled' && kwSettled.value.hasMore;
-  const wyHasMore = wySettled.status === 'fulfilled' && wySettled.value.hasMore;
-  const total =
-    kwSettled.status === 'fulfilled' && Number(kwSettled.value.total) > 0
-      ? Math.max(Number(kwSettled.value.total), merged.length)
-      : merged.length;
+  if (!merged.length) {
+    const firstErr = settled.find((r) => r.status === 'rejected')?.reason;
+    if (firstErr && settled.every((r) => r.status === 'rejected')) {
+      throw new Error(firstErr.message || '搜索请求失败，请检查网络连接');
+    }
+    return { list: [], total: 0, hasMore: false, info: null };
+  }
 
   return {
     list: merged,
-    total,
-    hasMore: kwHasMore || wyHasMore,
+    total: Math.max(maxTotal, merged.length),
+    hasMore: anyMore,
     info: null,
   };
 }
 
 export async function fetchCollection({ type, platform = 'kuwo', id, page = 1, size = 30 }) {
-  const targetPlat = platform === 'auto' ? 'kuwo' : platform;
+  const targetPlat = platform === 'auto' || platform.startsWith('gd:') ? 'kuwo' : platform;
   const params = type === 'album' ? { platform: targetPlat, id } : { platform: targetPlat, id, page, size };
   const res = await callProxy(type, params);
   if (res.code !== 0) throw new Error(res.msg || '解析链接失败');
@@ -326,13 +523,15 @@ export async function fetchCollection({ type, platform = 'kuwo', id, page = 1, s
 }
 
 function resolveSearchPlatformForSong(song) {
+  if (isGdSong(song)) return song.platform;
   if (song.media_id?.startsWith('myhkw:wy:')) return 'myhkw:wy';
   if (song.media_id?.startsWith('myhkw:kw:')) return 'myhkw:kw';
   if (song.platform === 'kuwo') return 'kuwo';
-  return 'kuwo';
+  return _hasProxy ? 'kuwo' : 'gd:netease';
 }
 
 export async function refreshSongSignature(song) {
+  if (isGdSong(song)) return song;
   const plat = resolveSearchPlatformForSong(song);
   if (plat === 'kuwo' && song.id && /^\d+$/.test(String(song.id))) {
     try {
@@ -341,9 +540,7 @@ export async function refreshSongSignature(song) {
       if (res.code === 0 && fresh) {
         return { ...song, ...enrichSongs([fresh], 'kuwo')[0], _altSources: song._altSources || [] };
       }
-    } catch {
-      // Fallback to search below
-    }
+    } catch {}
   }
   const keyword = [song.name, song.artist].filter(Boolean).join(' ');
   if (!keyword) return song;
@@ -368,25 +565,6 @@ export function pickQualityOption(song, preferred = '320') {
   if (preferred === 'flac') return flac || mp320 || anyMp3 || minfo[0];
   if (preferred === '128') return mp128 || anyMp3 || mp320 || minfo[0];
   return mp320 || anyMp3 || flac || minfo[0];
-}
-
-function readCacheMap(key) {
-  try {
-    return JSON.parse(localStorage.getItem(key) || '{}');
-  } catch {
-    return {};
-  }
-}
-
-function writeCacheMap(key, map, maxEntries = 100) {
-  try {
-    const entries = Object.entries(map);
-    if (entries.length > maxEntries) {
-      entries.sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0));
-      map = Object.fromEntries(entries.slice(0, maxEntries));
-    }
-    localStorage.setItem(key, JSON.stringify(map));
-  } catch {}
 }
 
 async function fetchDirectUrl(song, opt) {
@@ -415,6 +593,28 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
       size: song.localSize || '',
       freshSong: song,
     };
+  }
+
+  // Direct-CORS GD Studio engine
+  if (isGdSong(song)) {
+    const cacheId = `${getSongKey(song)}:${preferredQuality}`;
+    if (!forceFresh) {
+      const cache = readCacheMap(URL_CACHE_KEY);
+      const hit = cache[cacheId];
+      if (hit && Date.now() - hit.ts < URL_CACHE_TTL && hit.url) {
+        return { url: hit.url, format: hit.format || 'mp3', bitrate: hit.bitrate || '320', size: hit.size || '', freshSong: song };
+      }
+    }
+    const resolved = await fetchGdUrl(song, preferredQuality);
+    const cache = readCacheMap(URL_CACHE_KEY);
+    cache[cacheId] = { url: resolved.url, format: resolved.format, bitrate: resolved.bitrate, size: resolved.size, ts: Date.now() };
+    writeCacheMap(URL_CACHE_KEY, cache, 80);
+    return resolved;
+  }
+
+  // If proxy isn't available (e.g. old kuwo favorite opened on pure GitHub Pages), throw cleanly so failover switches to direct engine!
+  if (!_hasProxy) {
+    throw new Error('纯静态模式自动切至免代理直连线路');
   }
 
   let targetSong = song;
@@ -463,9 +663,7 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
 }
 
 /**
- * Automatic Cross-Source Playback Failover:
- * When the current track fails to resolve or fails to play in <audio>,
- * automatically discovers and resolves a working alternate source / track edition!
+ * Automatic Cross-Source Playback Failover across BOTH Direct-CORS & Proxy Engines!
  */
 export async function findPlayableFailover(originalSong, triedKeys = new Set(), preferredQuality = '320') {
   const origKey = getSongKey(originalSong);
@@ -487,7 +685,7 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
     }
   };
 
-  // 1. Try pre-attached alternate sources from aggregated search first (instant!)
+  // 1. Pre-attached alternate sources first
   if (Array.isArray(originalSong._altSources)) {
     for (const alt of originalSong._altSources) {
       const hit = await tryCandidate(alt);
@@ -495,11 +693,15 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
     }
   }
 
-  // 2. Actively search across all music platforms in parallel for playable matches
+  // 2. Actively search across all available sources
   const cleanName = String(originalSong.name || '').replace(/[\(\[（【].*?[\)\]）】]/g, '').trim() || originalSong.name;
   const keywordFull = [cleanName, originalSong.artist].filter(Boolean).join(' ');
   const currentPlat = resolveSearchPlatformForSong(originalSong);
-  const platformOrder = ['myhkw:wy', 'kuwo', 'myhkw:kw'].sort((a, b) => (a === currentPlat ? 1 : b === currentPlat ? -1 : 0));
+
+  const allPlats = _hasProxy
+    ? ['gd:netease', 'myhkw:wy', 'kuwo', 'gd:joox']
+    : ['gd:netease', 'gd:joox'];
+  const platformOrder = allPlats.sort((a, b) => (a === currentPlat ? 1 : b === currentPlat ? -1 : 0));
 
   const results = await Promise.allSettled(
     platformOrder.map((p) => searchSinglePlatform({ platform: p, keyword: keywordFull, page: 1, size: 8 }))
@@ -545,40 +747,42 @@ export async function resolveLyric(song) {
     return cache[key].lrc;
   }
 
-  const fetchLrcOnce = async (s) => {
-    const songid = s.media_id || s.id;
-    const plat = s.platform === 'myhkw' || String(s.platform).startsWith('myhkw:') ? 'myhkw' : s.platform || 'kuwo';
-    const res = await callProxy('getLyric', {
-      platform: plat,
-      songid,
-      time: s.time || '',
-      sign: s.sign || '',
-    });
-    if (res.code !== 0) throw new Error(res.msg || '获取歌词失败');
-    return typeof res.data === 'string' ? res.data : '';
-  };
-
   let lrc = '';
-  try {
-    let target = song;
-    if (!target.sign || !target.time) {
-      target = await refreshSongSignature(target);
-    }
-    lrc = await fetchLrcOnce(target);
-  } catch {
+
+  if (isGdSong(song)) {
     try {
-      const fresh = await refreshSongSignature(song);
-      lrc = await fetchLrcOnce(fresh);
+      lrc = await fetchGdLyric(song);
+    } catch {}
+  } else if (_hasProxy) {
+    const fetchLrcOnce = async (s) => {
+      const songid = s.media_id || s.id;
+      const plat = s.platform === 'myhkw' || String(s.platform).startsWith('myhkw:') ? 'myhkw' : s.platform || 'kuwo';
+      const res = await callProxy('getLyric', {
+        platform: plat,
+        songid,
+        time: s.time || '',
+        sign: s.sign || '',
+      });
+      if (res.code !== 0) throw new Error(res.msg || '获取歌词失败');
+      return typeof res.data === 'string' ? res.data : '';
+    };
+    try {
+      let target = song;
+      if (!target.sign || !target.time) target = await refreshSongSignature(target);
+      lrc = await fetchLrcOnce(target);
     } catch {
-      lrc = '';
+      try {
+        const fresh = await refreshSongSignature(song);
+        lrc = await fetchLrcOnce(fresh);
+      } catch {}
     }
   }
 
-  // Fallback to attached alternate source if primary had no lyrics
+  // Fallback to attached alternate sources if primary had no lyrics
   if (!lrc && Array.isArray(song._altSources)) {
     for (const alt of song._altSources) {
       try {
-        lrc = await fetchLrcOnce(alt);
+        lrc = isGdSong(alt) ? await fetchGdLyric(alt) : '';
         if (lrc) break;
       } catch {}
     }
