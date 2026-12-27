@@ -184,6 +184,7 @@
       <div class="rail-header">
         <span class="rail-title">LIVE LYRICS // 同步歌词</span>
         <div class="rail-actions" style="display:flex;gap:5px">
+          <button class="chip-btn tiny" id="btnRailLrcStudio" title="调节歌词颜色、字号与偏移">词效</button>
           <button class="chip-btn tiny" id="btnRailDesktopLrc" title="开启桌面悬浮歌词窗口">桌面词</button>
           <button class="icon-btn tiny" id="btnRailFullscreen" title="沉浸全屏歌词 (L)" aria-label="全屏歌词">
             <span data-icon="expand"></span>
@@ -206,23 +207,6 @@
           </div>
         </div>
         <canvas class="spectrum-canvas" id="railSpectrum"></canvas>
-      </div>
-
-      <div class="rail-lyric-tools">
-        <button class="chip-btn tiny" id="btnOffsetMinus" title="歌词提前 0.5 秒">-0.5s</button>
-        <button class="chip-btn tiny" id="btnOffsetReset" title="重置歌词偏移"><span id="railOffsetLabel">0.0s</span></button>
-        <button class="chip-btn tiny" id="btnOffsetPlus" title="歌词延后 0.5 秒">+0.5s</button>
-        <div class="spacer"></div>
-        <button class="chip-btn tiny" id="btnCopyLrc" title="复制全部歌词">复制</button>
-        <button class="chip-btn tiny" id="btnDownloadLrcRail" title="下载 LRC 歌词文件">LRC ↓</button>
-      </div>
-      <div class="lyric-style-bar" id="railLyricStyleBar">
-        <div class="lyric-size-group">
-          <button class="chip-btn tiny" data-lrc-size="down" title="缩小歌词">A-</button>
-          <span class="time-mono lrc-size-label" id="railSizeLabel">100%</span>
-          <button class="chip-btn tiny" data-lrc-size="up" title="放大歌词">A+</button>
-        </div>
-        <div class="lyric-swatches" data-swatch-bar="rail"></div>
       </div>
 
       <div class="lyrics-viewport" id="railLyricsViewport">
@@ -371,53 +355,40 @@
       </header>
 
       <div class="immersive-body" id="immersiveBody" data-mobile-tab="disc">
-        <!-- Left: Holographic Cover + Visualizer -->
-        <section class="imm-visual-pane" id="immVisualPane">
-          <div class="imm-disc-wrap" id="immDiscWrap" title="移动端轻点切换歌词">
-            <div class="imm-disc" id="immDisc">
-              <img id="immCover" src="" alt="封面" />
-              <div class="imm-disc-glow"></div>
+        <div class="imm-swipe-track" id="immSwipeTrack">
+          <!-- Slide 0 (Left): Holographic Cover + Visualizer -->
+          <section class="imm-visual-pane" id="immVisualPane">
+            <div class="imm-disc-wrap" id="immDiscWrap" title="左滑或轻点查看歌词">
+              <div class="imm-disc" id="immDisc">
+                <img id="immCover" src="" alt="封面" />
+                <div class="imm-disc-glow"></div>
+              </div>
             </div>
-          </div>
-          <div class="imm-track-info">
-            <h2 class="imm-title truncate" id="immTitle">等待播放</h2>
-            <p class="imm-artist truncate" id="immArtist">随我听</p>
-            <div class="imm-badges">
-              <button class="tele-pill clickable" id="immQualityBtn">320K</button>
-              <span class="tele-pill muted" id="immAlbumPill">无损声场</span>
+            <div class="imm-track-info">
+              <h2 class="imm-title truncate" id="immTitle">等待播放</h2>
+              <p class="imm-artist truncate" id="immArtist">随我听</p>
+              <div class="imm-badges">
+                <button class="tele-pill clickable" id="immQualityBtn">320K</button>
+                <span class="tele-pill muted" id="immAlbumPill">无损声场</span>
+              </div>
+              <div class="imm-mini-lyric-preview mobile-only truncate" id="immMiniLyricPreview">左滑或轻点查看全屏歌词</div>
             </div>
-            <div class="imm-mini-lyric-preview mobile-only truncate" id="immMiniLyricPreview">轻点唱片查看全屏滚动歌词</div>
-          </div>
-          <canvas class="spectrum-canvas tall" id="immSpectrum"></canvas>
-        </section>
+            <canvas class="spectrum-canvas tall" id="immSpectrum"></canvas>
+          </section>
 
-        <!-- Right: Full Synced Lyrics -->
-        <section class="imm-lyrics-pane" id="immLyricsPane">
-          <div class="imm-lyrics-tools">
-            <div class="imm-offset-group">
-              <button class="chip-btn tiny" id="btnImmOffsetMinus">-0.5s</button>
-              <button class="chip-btn tiny" id="btnImmOffsetReset"><span id="immOffsetLabel">0.0s</span></button>
-              <button class="chip-btn tiny" id="btnImmOffsetPlus">+0.5s</button>
+          <!-- Slide 1 (Right): Pure Full-Bleed Centered Synced Lyrics -->
+          <section class="imm-lyrics-pane" id="immLyricsPane">
+            <div class="lyrics-viewport large" id="immLyricsViewport">
+              <div class="lyrics-empty">
+                <p>暂无歌词</p>
+              </div>
             </div>
-            <div class="imm-offset-group">
-              <button class="chip-btn tiny" id="btnImmDesktopLrc" title="开启桌面悬浮歌词">桌面词</button>
-              <button class="chip-btn tiny" id="btnImmDownloadLrc">LRC ↓</button>
-            </div>
-          </div>
-          <div class="lyric-style-bar" id="immLyricStyleBar">
-            <div class="lyric-size-group">
-              <button class="chip-btn tiny" data-lrc-size="down" title="缩小歌词">A-</button>
-              <span class="time-mono lrc-size-label" id="immSizeLabel">100%</span>
-              <button class="chip-btn tiny" data-lrc-size="up" title="放大歌词">A+</button>
-            </div>
-            <div class="lyric-swatches" data-swatch-bar="imm"></div>
-          </div>
-          <div class="lyrics-viewport large" id="immLyricsViewport">
-            <div class="lyrics-empty">
-              <p>暂无歌词</p>
-            </div>
-          </div>
-        </section>
+            <button class="imm-lrc-fab" id="btnImmLrcStudio" title="调节歌词样式、字号与同步" aria-label="歌词调节">
+              <span data-icon="sliders"></span>
+              <span>词效</span>
+            </button>
+          </section>
+        </div>
       </div>
 
       <footer class="immersive-footer">
@@ -430,13 +401,13 @@
           <span class="time-mono" id="immTimeDur">00:00</span>
         </div>
         <div class="imm-controls-row">
-          <button class="icon-btn" id="btnImmMode" aria-label="播放模式"><span data-icon="repeat"></span></button>
-          <button class="icon-btn" id="btnImmLike" aria-label="收藏"><span data-icon="heart"></span></button>
-          <button class="icon-btn large" id="btnImmPrev" aria-label="上一曲"><span data-icon="prev"></span></button>
+          <button class="imm-ctrl-btn" id="btnImmMode" aria-label="播放模式"><span data-icon="repeat"></span></button>
+          <button class="imm-ctrl-btn" id="btnImmLike" aria-label="收藏"><span data-icon="heart"></span></button>
+          <button class="imm-ctrl-btn primary" id="btnImmPrev" aria-label="上一曲"><span data-icon="prev"></span></button>
           <button class="play-orb large" id="btnImmPlay" aria-label="播放/暂停"><span data-icon="play"></span></button>
-          <button class="icon-btn large" id="btnImmNext" aria-label="下一曲"><span data-icon="next"></span></button>
-          <button class="icon-btn" id="btnImmAddPl" aria-label="加入歌单"><span data-icon="folderPlus"></span></button>
-          <button class="icon-btn" id="btnImmQueue" aria-label="队列"><span data-icon="queue"></span></button>
+          <button class="imm-ctrl-btn primary" id="btnImmNext" aria-label="下一曲"><span data-icon="next"></span></button>
+          <button class="imm-ctrl-btn" id="btnImmAddPl" aria-label="加入歌单"><span data-icon="folderPlus"></span></button>
+          <button class="imm-ctrl-btn" id="btnImmQueue" aria-label="队列"><span data-icon="queue"></span></button>
         </div>
       </footer>
     </div>

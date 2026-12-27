@@ -56,6 +56,7 @@ const ICONS = {
   music: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
   up: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="18 15 12 9 6 15"/></svg>`,
   down: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+  sliders: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`,
 };
 
 const MUSIC_CATEGORIES = [
@@ -1868,14 +1869,18 @@ function scrollActiveLyrics(instant = false) {
   const idx = player.activeLrcIndex;
   const viewports = [$('#railLyricsViewport'), $('#immLyricsViewport')];
   for (const vp of viewports) {
+    if (!vp) continue;
     vp.querySelectorAll('.lyric-line.active').forEach((el) => el.classList.remove('active'));
     if (idx < 0) continue;
     const activeEl = vp.querySelector(`.lyric-line[data-lrc-idx="${idx}"]`);
     if (activeEl) {
       activeEl.classList.add('active');
-      if (vp.offsetParent !== null) {
-        const targetTop = activeEl.offsetTop - vp.clientHeight * 0.42 + activeEl.clientHeight / 2;
-        vp.scrollTo({ top: Math.max(0, targetTop), behavior: instant ? 'auto' : 'smooth' });
+      const vpRect = vp.getBoundingClientRect();
+      if (vpRect.height > 20) {
+        const elRect = activeEl.getBoundingClientRect();
+        const delta = elRect.top + elRect.height / 2 - (vpRect.top + vpRect.height * 0.48);
+        const nextTop = Math.max(0, vp.scrollTop + delta);
+        vp.scrollTo({ top: nextTop, behavior: instant ? 'auto' : 'smooth' });
       }
     }
   }
@@ -1884,12 +1889,126 @@ function scrollActiveLyrics(instant = false) {
   $('#dockLiveLyric').textContent = lineText ? `♪ ${lineText}` : '';
   const immPreview = $('#immMiniLyricPreview');
   if (immPreview) {
-    immPreview.textContent = lineText ? `♪ ${lineText}` : '轻点唱片查看全屏滚动歌词';
+    immPreview.textContent = lineText ? `♪ ${lineText}` : '左滑或轻点查看全屏歌词';
   }
   if (player.currentSong) {
     $('#miniLyric').textContent = lineText || `${player.currentSong.artist || '未知歌手'} · 同步歌词`;
   }
   updateFloatingLyricBar();
+}
+
+function openLyricStudioModal() {
+  const s = store.state.settings;
+  const pct = Math.round((s.lyricSize || 1) * 100);
+  const sign = player.lyricOffset > 0 ? '+' : '';
+  const offTxt = `${sign}${player.lyricOffset.toFixed(1)}s`;
+
+  const html = `
+    <div class="lrc-studio-section">
+      <div class="lrc-studio-head">
+        <span>歌词字号</span>
+        <span class="time-mono" id="studioSizeVal">${pct}%</span>
+      </div>
+      <div class="lrc-studio-row">
+        <button class="chip-btn tiny" id="studioSizeMinus">A-</button>
+        <input type="range" id="studioSizeRange" min="0.75" max="1.65" step="0.05" value="${s.lyricSize || 1}" style="flex:1;accent-color:var(--cyan)" />
+        <button class="chip-btn tiny" id="studioSizePlus">A+</button>
+      </div>
+    </div>
+
+    <div class="lrc-studio-section">
+      <div class="lrc-studio-head">
+        <span>高亮配色</span>
+        <span class="time-mono">实时预览</span>
+      </div>
+      <div class="lrc-studio-row">
+        <div class="lyric-swatches" data-swatch-bar="studio"></div>
+      </div>
+    </div>
+
+    <div class="lrc-studio-section">
+      <div class="lrc-studio-head">
+        <span>歌词时间微调</span>
+        <span class="time-mono" id="studioOffsetVal">${offTxt}</span>
+      </div>
+      <div class="lrc-studio-row">
+        <button class="btn btn-ghost btn-sm" id="studioOffMinus" style="flex:1">提前 0.5s</button>
+        <button class="btn btn-ghost btn-sm" id="studioOffReset">重置</button>
+        <button class="btn btn-ghost btn-sm" id="studioOffPlus" style="flex:1">延后 0.5s</button>
+      </div>
+    </div>
+
+    <div class="lrc-studio-section">
+      <div class="lrc-studio-head">
+        <span>悬浮与导出</span>
+      </div>
+      <div class="lrc-studio-row">
+        <button class="btn btn-primary btn-sm" id="studioDesktopLrc" style="flex:1">${desktopLyrics?.isOpen ? '关闭桌面词' : '桌面悬浮词'}</button>
+        <button class="btn btn-ghost btn-sm" id="studioFloatLrc" style="flex:1">${s.floatingLyric ? '关闭页内词' : '页内悬浮词'}</button>
+      </div>
+      <div class="lrc-studio-row">
+        <button class="btn btn-ghost btn-sm" id="studioCopyLrc" style="flex:1">复制纯文本</button>
+        <button class="btn btn-ghost btn-sm" id="studioDownloadLrc" style="flex:1">下载 .LRC</button>
+      </div>
+    </div>
+  `;
+
+  openModal('歌词调节', html, (body) => {
+    renderSwatchBars(body);
+    const syncSizeUI = () => {
+      const val = Number(store.state.settings.lyricSize || 1);
+      body.querySelector('#studioSizeRange').value = val;
+      body.querySelector('#studioSizeVal').textContent = `${Math.round(val * 100)}%`;
+    };
+    const syncOffUI = () => {
+      const sg = player.lyricOffset > 0 ? '+' : '';
+      body.querySelector('#studioOffsetVal').textContent = `${sg}${player.lyricOffset.toFixed(1)}s`;
+    };
+
+    body.querySelector('#studioSizeRange').addEventListener('input', (e) => {
+      store.updateSettings({ lyricSize: Number(e.target.value) });
+      applyLyricAppearance();
+      syncSizeUI();
+    });
+    body.querySelector('#studioSizeMinus').addEventListener('click', () => {
+      adjustLyricSize(-0.1);
+      syncSizeUI();
+    });
+    body.querySelector('#studioSizePlus').addEventListener('click', () => {
+      adjustLyricSize(0.1);
+      syncSizeUI();
+    });
+    body.querySelector('#studioOffMinus').addEventListener('click', () => {
+      player.adjustLyricOffset(-0.5);
+      syncOffUI();
+    });
+    body.querySelector('#studioOffPlus').addEventListener('click', () => {
+      player.adjustLyricOffset(0.5);
+      syncOffUI();
+    });
+    body.querySelector('#studioOffReset').addEventListener('click', () => {
+      player.resetLyricOffset();
+      syncOffUI();
+    });
+    body.querySelector('#studioDesktopLrc').addEventListener('click', async () => {
+      await handleToggleDesktopLyrics();
+      closeModal();
+    });
+    body.querySelector('#studioFloatLrc').addEventListener('click', () => {
+      toggleInPageFloatingLyrics();
+      closeModal();
+    });
+    body.querySelector('#studioCopyLrc').addEventListener('click', async () => {
+      if (!player.rawLrc) return toast('当前暂无可复制的歌词', 'info');
+      await copyText(player.lrcLines.map((l) => l.text).join('\n'));
+      toast('已复制纯文本歌词', 'success');
+    });
+    body.querySelector('#studioDownloadLrc').addEventListener('click', () => {
+      if (!player.currentSong || !player.rawLrc) return toast('当前暂无可下载的歌词', 'info');
+      downloadLrcFile(player.currentSong, player.rawLrc);
+      toast('已下载 LRC 歌词文件', 'success');
+    });
+  });
 }
 
 // --- Lyric Appearance (Color & Font Size) + Desktop / Floating Lyrics ---
@@ -1903,8 +2022,8 @@ function applyLyricAppearance() {
   root.style.setProperty('--lyric-scale', String(scale));
 
   const pct = `${Math.round(scale * 100)}%`;
-  if ($('#railSizeLabel')) $('#railSizeLabel').textContent = pct;
-  if ($('#immSizeLabel')) $('#immSizeLabel').textContent = pct;
+  const studioVal = $('#studioSizeVal');
+  if (studioVal) studioVal.textContent = pct;
 
   $$('.color-swatch').forEach((sw) => {
     sw.classList.toggle('active', sw.dataset.hex?.toLowerCase() === color.toLowerCase());
@@ -1982,7 +2101,7 @@ function toggleInPageFloatingLyrics(forceVal = null) {
 
 function updateDesktopLyricButtons() {
   const active = Boolean(desktopLyrics?.isOpen || store.state.settings.floatingLyric);
-  [$('#btnDockDesktopLrc'), $('#btnRailDesktopLrc'), $('#btnImmDesktopLrc'), $('#btnMobileFloatLrc')].forEach((b) => {
+  [$('#btnDockDesktopLrc'), $('#btnRailDesktopLrc'), $('#btnMobileFloatLrc')].forEach((b) => {
     b?.classList.toggle('active-toggle', active);
     b?.classList.toggle('active', active);
   });
@@ -2176,8 +2295,8 @@ function updateTimeUI() {
 function updateOffsetLabels() {
   const sign = player.lyricOffset > 0 ? '+' : '';
   const txt = `${sign}${player.lyricOffset.toFixed(1)}s`;
-  $('#railOffsetLabel').textContent = txt;
-  $('#immOffsetLabel').textContent = txt;
+  const studioEl = $('#studioOffsetVal');
+  if (studioEl) studioEl.textContent = txt;
 }
 
 function openImmersive(tab = null) {
@@ -2198,9 +2317,15 @@ function closeImmersive() {
 }
 
 function setImmersiveMobileTab(tab) {
-  $('#immersiveBody').dataset.mobileTab = tab;
+  const body = $('#immersiveBody');
+  const track = $('#immSwipeTrack');
+  body.dataset.mobileTab = tab;
+  if (track) {
+    track.style.transition = '';
+    track.style.transform = '';
+  }
   $$('.immersive-mobile-switch .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.immTab === tab));
-  if (tab === 'lyrics') setTimeout(() => scrollActiveLyrics(true), 50);
+  if (tab === 'lyrics') setTimeout(() => scrollActiveLyrics(true), 60);
 }
 
 function bindSeekBar(el) {
@@ -2264,11 +2389,9 @@ function init() {
     }
   });
 
-  // Lyric size A- / A+ & Desktop / Floating lyrics buttons
-  $$('[data-lrc-size]').forEach((btn) => {
-    btn.addEventListener('click', () => adjustLyricSize(btn.dataset.lrcSize === 'up' ? 0.1 : -0.1));
-  });
-  [$('#btnDockDesktopLrc'), $('#btnRailDesktopLrc'), $('#btnImmDesktopLrc')].forEach((b) =>
+  // Lyric Studio & Desktop / Floating lyrics buttons
+  [$('#btnImmLrcStudio'), $('#btnRailLrcStudio')].forEach((b) => b?.addEventListener('click', openLyricStudioModal));
+  [$('#btnDockDesktopLrc'), $('#btnRailDesktopLrc')].forEach((b) =>
     b?.addEventListener('click', handleToggleDesktopLyrics)
   );
   $('#btnMobileFloatLrc')?.addEventListener('click', () => toggleInPageFloatingLyrics());
@@ -2399,59 +2522,98 @@ function init() {
   });
   $('#immMiniLyricPreview')?.addEventListener('click', () => setImmersiveMobileTab('lyrics'));
 
-  // Mobile native swipe-down gesture to dismiss Fullscreen Player Sheet
+  // Mobile native touch gestures:
+  // 1) Smooth horizontal finger-swipe between 歌曲 (disc) <-> 歌词 (lyrics)
+  // 2) Vertical swipe-down on header/disc to dismiss Fullscreen Player Sheet
   (() => {
     const stage = $('#immersiveStage');
+    const body = $('#immersiveBody');
+    const track = $('#immSwipeTrack');
     const header = stage.querySelector('.immersive-header');
+    let startX = 0;
     let startY = 0;
-    let deltaY = 0;
-    let tracking = false;
+    let startTime = 0;
+    let mode = null; // 'h' | 'v' | null
+    let lastDx = 0;
+    let lastDy = 0;
+    let canDismissDown = false;
+
     const onStart = (e) => {
-      if (window.innerWidth > 820) return;
-      if (e.target.closest('.lyrics-viewport') && $('#immLyricsViewport').scrollTop > 2) return;
-      if (e.target.closest('.imm-seek-track')) return;
+      if (window.innerWidth > 820 || !e.touches || e.touches.length !== 1) return;
+      if (e.target.closest('.imm-seek-track') || e.target.closest('button')) return;
+      startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
-      deltaY = 0;
-      tracking = true;
-      stage.style.transition = 'none';
+      startTime = Date.now();
+      mode = null;
+      lastDx = 0;
+      lastDy = 0;
+      const inHeader = Boolean(header?.contains(e.target));
+      const inDisc = body.dataset.mobileTab !== 'lyrics';
+      canDismissDown = inHeader || inDisc;
     };
+
     const onMove = (e) => {
-      if (!tracking) return;
-      deltaY = e.touches[0].clientY - startY;
-      if (deltaY > 0) {
-        stage.style.transform = `translateY(${deltaY}px)`;
+      if (window.innerWidth > 820 || !e.touches || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+
+      if (!mode) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.15 && body.contains(e.target)) {
+          mode = 'h';
+          if (track) track.style.transition = 'none';
+        } else if (dy > 0 && canDismissDown) {
+          mode = 'v';
+          stage.style.transition = 'none';
+        } else {
+          mode = 'scroll';
+          return;
+        }
+      }
+
+      if (mode === 'h' && track) {
+        lastDx = dx;
+        const w = body.clientWidth || window.innerWidth;
+        const isLyrics = body.dataset.mobileTab === 'lyrics';
+        let offsetPx = (isLyrics ? -w : 0) + dx;
+        // Soft rubber-band resistance at edges
+        if (offsetPx > 0) offsetPx *= 0.28;
+        if (offsetPx < -w) offsetPx = -w + (offsetPx + w) * 0.28;
+        track.style.transform = `translate3d(${offsetPx}px, 0, 0)`;
+      } else if (mode === 'v') {
+        lastDy = Math.max(0, dy);
+        stage.style.transform = `translateY(${lastDy}px)`;
       }
     };
+
     const onEnd = () => {
-      if (!tracking) return;
-      tracking = false;
-      stage.style.transition = '';
-      stage.style.transform = '';
-      if (deltaY > 110) closeImmersive();
+      if (mode === 'h' && track) {
+        const w = body.clientWidth || window.innerWidth;
+        const dt = Date.now() - startTime;
+        const isLyrics = body.dataset.mobileTab === 'lyrics';
+        const threshold = w * 0.18;
+        const fastFlick = Math.abs(lastDx) > 36 && dt < 280;
+
+        let targetTab = isLyrics ? 'lyrics' : 'disc';
+        if (!isLyrics && (lastDx < -threshold || (fastFlick && lastDx < 0))) {
+          targetTab = 'lyrics';
+        } else if (isLyrics && (lastDx > threshold || (fastFlick && lastDx > 0))) {
+          targetTab = 'disc';
+        }
+        setImmersiveMobileTab(targetTab);
+      } else if (mode === 'v') {
+        stage.style.transition = '';
+        stage.style.transform = '';
+        if (lastDy > 110) closeImmersive();
+      }
+      mode = null;
     };
-    header?.addEventListener('touchstart', onStart, { passive: true });
-    $('#immVisualPane')?.addEventListener('touchstart', onStart, { passive: true });
+
+    stage.addEventListener('touchstart', onStart, { passive: true });
     stage.addEventListener('touchmove', onMove, { passive: true });
     stage.addEventListener('touchend', onEnd);
+    stage.addEventListener('touchcancel', onEnd);
   })();
-
-  // Lyric tools
-  [$('#btnOffsetMinus'), $('#btnImmOffsetMinus')].forEach((b) => b.addEventListener('click', () => player.adjustLyricOffset(-0.5)));
-  [$('#btnOffsetPlus'), $('#btnImmOffsetPlus')].forEach((b) => b.addEventListener('click', () => player.adjustLyricOffset(0.5)));
-  [$('#btnOffsetReset'), $('#btnImmOffsetReset')].forEach((b) => b.addEventListener('click', () => player.resetLyricOffset()));
-  $('#btnCopyLrc').addEventListener('click', async () => {
-    if (!player.rawLrc) return toast('当前暂无可复制的歌词', 'info');
-    const plain = player.lrcLines.map((l) => l.text).join('\n');
-    await copyText(plain);
-    toast('已复制纯文本歌词', 'success');
-  });
-  [$('#btnDownloadLrcRail'), $('#btnImmDownloadLrc')].forEach((b) =>
-    b.addEventListener('click', () => {
-      if (!player.currentSong || !player.rawLrc) return toast('当前暂无可下载的歌词', 'info');
-      downloadLrcFile(player.currentSong, player.rawLrc);
-      toast('已下载 LRC 歌词文件', 'success');
-    })
-  );
 
   // Modal close
   $('#modalCloseBtn').addEventListener('click', closeModal);
