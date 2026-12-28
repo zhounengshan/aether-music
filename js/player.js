@@ -1,8 +1,8 @@
 // Aether Sound — Audio Engine, Media Session & Cyber Spectrum Visualizer
 
-import { findPlayableFailover, getSongKey, getSourceLabel, normalizeCover, resolveLyric, resolvePlayUrl, resolveSongCover } from './api.js';
-import { findActiveLyricIndex, parseLrc } from './lyrics.js';
-import { store } from './store.js';
+import { findPlayableFailover, getSongKey, getSourceLabel, normalizeCover, resolveLyric, resolvePlayUrl, resolveSongCover } from './api.js?v=20261228b';
+import { findActiveLyricIndex, parseLrc } from './lyrics.js?v=20261228b';
+import { store } from './store.js?v=20261228b';
 
 export class AudioEngine extends EventTarget {
   constructor() {
@@ -105,6 +105,7 @@ export class AudioEngine extends EventTarget {
       }
     });
     a.addEventListener('error', async () => {
+      if (!a.error || this._starting === this._playToken) return;
       if (!this.currentSong || this.currentSong.localUrl) {
         this.loading = false;
         this.dispatchEvent(new CustomEvent('error', { detail: '本地音频格式不受当前浏览器支持' }));
@@ -157,6 +158,11 @@ export class AudioEngine extends EventTarget {
     }
 
     const token = ++this._playToken;
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this.currentMeta = null;
+    this._starting = token;
     this._triedSources = new Set();
     this._failoverAttempts = 0;
     this._activePlaybackSong = song;
@@ -210,11 +216,10 @@ export class AudioEngine extends EventTarget {
       if (this.currentSong._activeMirror) this._triedSources.add(`${curKey}#mirror:${this.currentSong._activeMirror}`);
 
       this._updateMediaSessionMetadata(this.currentSong);
-      store.recordPlay(this.currentSong);
-
       this.audio.src = resolved.url;
       await this.audio.play();
       if (token !== this._playToken) return;
+      store.recordPlay(this.currentSong);
       this.loading = false;
       this.dispatchEvent(new Event('track'));
       this.dispatchEvent(new Event('state'));
@@ -225,7 +230,14 @@ export class AudioEngine extends EventTarget {
       this._loadCoverFor(this.currentSong, token);
     } catch (err) {
       if (token !== this._playToken || err?.name === 'AbortError') return;
+      if (song.localUrl || err.name === 'NotAllowedError') {
+        this.loading = false;
+        this.dispatchEvent(new CustomEvent('error', {detail:song.localUrl ? '本地文件无法播放，请重新导入' : '请轻点播放按钮开始播放'}));
+        return;
+      }
       await this._attemptFailover(token, err.message || '当前音源不可用');
+    } finally {
+      if (this._starting === token) this._starting = null;
     }
   }
 
@@ -379,11 +391,10 @@ export class AudioEngine extends EventTarget {
       };
       this.currentMeta = switched;
       this._updateMediaSessionMetadata(this.currentSong);
-      store.recordPlay(this.currentSong);
-
       this.audio.src = switched.url;
       await this.audio.play();
       if (token !== this._playToken) return;
+      store.recordPlay(this.currentSong);
       this.loading = false;
       this.dispatchEvent(new Event('track'));
       this.dispatchEvent(new Event('state'));
@@ -393,13 +404,14 @@ export class AudioEngine extends EventTarget {
         })
       );
 
-      if (!this.lrcLines.length) {
-        this._loadLyricsFor(this.currentSong, token);
-      }
+      this._loadLyricsFor(this.currentSong, token);
       this._loadCoverFor(this.currentSong, token);
     } catch (err) {
       this._resolvingFailover = false;
       if (token !== this._playToken || err?.name === 'AbortError') return;
+      if (this.audio.error && err.name === 'NotSupportedError') {
+        return this._attemptFailover(token, reason, opts);
+      }
       if (await this._restoreFallbackClip(token)) return;
       this.loading = false;
       this.dispatchEvent(new Event('state'));
@@ -421,15 +433,16 @@ export class AudioEngine extends EventTarget {
   }
 
   async _loadLyricsFor(song, token) {
+    const request = this._lyricRequest = Symbol();
     try {
       const lrc = await resolveLyric(song);
-      if (token !== this._playToken) return;
+      if (token !== this._playToken || request !== this._lyricRequest) return;
       this.rawLrc = lrc || '';
       this.lrcLines = parseLrc(this.rawLrc);
       this._syncLyricIndex(true);
       this.dispatchEvent(new Event('lyrics'));
     } catch {
-      if (token !== this._playToken) return;
+      if (token !== this._playToken || request !== this._lyricRequest) return;
       this.rawLrc = '';
       this.lrcLines = [];
       this.dispatchEvent(new Event('lyrics'));
@@ -460,6 +473,9 @@ export class AudioEngine extends EventTarget {
   }
 
   play() {
+    if (!this.loading && this.currentSong && (!this.audio.src || this.audio.error)) {
+      return this.playSong(this.currentSong);
+    }
     if (!this.audio.src) {
       if (store.state.queue.length) {
         const idx = Math.max(0, store.state.queueIndex);

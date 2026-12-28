@@ -5,9 +5,9 @@
 //   - Audio Playback: Instant 0.2s .cn mirror streams (qijieya -> injahow -> gdstudio -> proxy)
 //   - Synced Lyrics: Fast .cn cascade (injahow -> qijieya -> i-meto -> vkeys)
 
-const URL_CACHE_KEY = 'aether_url_cache_v2';
+const URL_CACHE_KEY = 'aether_url_cache_verified_v3';
 const LYRIC_CACHE_KEY = 'aether_lyric_cache_v1';
-const URL_CACHE_TTL = 45 * 60 * 1000;
+const URL_CACHE_TTL = 4 * 60 * 1000;
 const SEARCH_MEM_TTL = 8 * 60 * 1000;
 const DEAD_COOLDOWN_MS = 3 * 60 * 1000; // Skip broken mirror for 3 minutes instead of hanging!
 
@@ -68,7 +68,8 @@ export const DEFAULT_COVER_SVG =
 let _proxyUrl = '';
 let _autoProxyUrl = '';
 let _proxyProvider = null;
-let _hasProxy = false;
+const cloud = 'https://www.wuhaoxuesheng.cn/suiwoting/api/';
+let _hasProxy = true;
 
 export function setProxyUrl(url) {
   _proxyUrl = String(url || '').trim().replace(/\/+$/, '');
@@ -346,6 +347,16 @@ export async function pingProxy() {
     } catch {}
   }
 
+  if (!_proxyUrl) {
+    try {
+      const res = await fetchFast(cloud + 'search?platform=kuwo&keyword=Beyond&page=1&size=1', {}, 4000);
+      if ((await res.json()).code === 0) {
+        _hasProxy = true;
+        _proxyProvider = 'aliyun';
+        return {ok:true, provider:'aliyun', mode:'hybrid'};
+      }
+    } catch {}
+  }
   _hasProxy = false;
   _autoProxyUrl = '';
   _proxyProvider = 'direct-cors';
@@ -664,6 +675,20 @@ async function fetchDirectNeteaseLyric(song) {
 // --- Engine B: flac.music.hi.cn Proxy API (2,500+ True Paginated Lossless Results!) ---
 async function callProxy(act, params = {}) {
   const endpoint = getProxyEndpoint();
+  const route = {search:'search',getUrl:'url',getLyric:'lyric'}[act];
+  if (!_proxyUrl && route && params.platform === 'kuwo') {
+    try {
+      const res = await fetchFast(cloud + route + '?' + new URLSearchParams(params), {}, 5500);
+      const data = await res.json();
+      if (data.code === 0) return data;
+      if (act === 'search') {
+        const retry = await fetchFast(cloud + route + '?' + new URLSearchParams(params), {cache:'no-store'}, 4500);
+        const next = await retry.json();
+        if (next.code === 0 || !_autoProxyUrl) return next;
+      }
+      if (!_autoProxyUrl) return data;
+    } catch (err) { if (!_autoProxyUrl) throw err; }
+  }
   const payload = { ...params };
   if (act === 'search' && String(payload.platform || '').startsWith('myhkw:')) {
     payload.type = payload.platform.slice('myhkw:'.length);
@@ -729,8 +754,8 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
   let result;
   if (platform !== 'auto') {
     result = await searchSinglePlatform({ platform, keyword, page, size });
-  } else if (_hasProxy) {
-    // True parallel multi-source fusion: Kuwo Lossless + Direct NetEase simultaneously
+  } else if (_hasProxy || !_proxyUrl) {
+    // True parallel multi-source fusion: Kuwo Lossless (Aliyun / Vercel proxy) + Direct NetEase simultaneously
     const [kwSettled, directSettled] = await Promise.allSettled([
       searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
       searchDirectFast(keyword, page),
@@ -805,8 +830,7 @@ export async function refreshSongSignature(song) {
   const searchRes = await searchSinglePlatform({ platform: plat, keyword, page: 1, size: 10 });
   const exact =
     searchRes.list.find((s) => (s.media_id || s.id) === (song.media_id || song.id)) ||
-    searchRes.list.find((s) => normText(s.name) === normText(song.name) && (!song.artist || normText(s.artist) === normText(song.artist))) ||
-    searchRes.list[0];
+    searchRes.list.find((s) => sameRecording(song, s));
   return exact ? { ...song, ...exact, _altSources: song._altSources || [] } : song;
 }
 
@@ -825,6 +849,46 @@ export function pickQualityOption(song, preferred = '320') {
   return mp320 || anyMp3 || flac || minfo[0];
 }
 
+function sameRecording(a, b) {
+  const title = s => normText(String(s.name || '').split(/\s*[-—]?《/)[0]);
+  const artists = s => String(s.artist || '').split(/[&、,/，]/).map(normText).filter(Boolean).sort().join('|');
+  return Boolean(title(a) && artists(a) && title(a) === title(b) && artists(a) === artists(b)
+    && (!a.duration || !b.duration || Math.abs(a.duration - b.duration) <= 5));
+}
+
+// HTTP 200/206 can still contain a short error recording or a preview.
+async function checkAudio(url, expected) {
+  const probe = new Audio();
+  probe.preload = 'metadata';
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => done(new Error('音频加载超时')), 6500);
+      function done(error) {
+        clearTimeout(timer);
+        probe.onloadedmetadata = probe.onerror = probe.ondurationchange = null;
+        if (error) reject(error); else resolve();
+      }
+      probe.onerror = () => done(new Error('音频无法读取'));
+      probe.onloadedmetadata = probe.ondurationchange = () => {
+        const actual = probe.duration;
+        if (!Number.isFinite(actual) || actual <= 0) return;
+        const short =
+          expected > 60
+            ? actual < Math.min(60, expected * 0.45)
+            : expected > 0
+              ? actual < expected * 0.55
+              : actual <= 33;
+        done(short ? new Error('音源只返回了试听片段') : null);
+      };
+      probe.src = url;
+      probe.load();
+    });
+  } finally {
+    probe.removeAttribute('src');
+    probe.load();
+  }
+}
+
 async function fetchDirectUrl(song, opt) {
   const songid = song.media_id || song.id;
   const plat = song.platform === 'myhkw' || String(song.platform).startsWith('myhkw:') ? 'myhkw' : song.platform || 'kuwo';
@@ -839,6 +903,7 @@ async function fetchDirectUrl(song, opt) {
   if (res.code !== 0 || !res.data?.url) {
     throw new Error(res.msg || '获取播放地址失败');
   }
+  await checkAudio(res.data.url, song.duration);
   return res.data.url;
 }
 
@@ -854,10 +919,12 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
   }
 
   if (isGdSong(song)) {
-    return fetchDirectNeteaseUrl(song, preferredQuality, 0);
+    const resolved = await fetchDirectNeteaseUrl(song, preferredQuality, 0);
+    await checkAudio(resolved.url, song.duration);
+    return resolved;
   }
 
-  if (!_hasProxy) {
+  if (!_hasProxy && song.platform !== 'kuwo') {
     throw new Error('自动切换国内直连线路');
   }
 
@@ -869,7 +936,10 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
     const cache = readCacheMap(URL_CACHE_KEY);
     const hit = cache[cacheId];
     if (hit && Date.now() - hit.ts < URL_CACHE_TTL && hit.url) {
-      return { url: hit.url, format: opt.format, bitrate: opt.bitrate, size: opt.size || '', freshSong: targetSong };
+      try {
+        await checkAudio(hit.url, song.duration);
+        return { url: hit.url, format: opt.format, bitrate: opt.bitrate, size: opt.size || '', freshSong: targetSong };
+      } catch { delete cache[cacheId]; writeCacheMap(URL_CACHE_KEY, cache, 80); }
     }
   }
 
@@ -920,6 +990,7 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
       const mk = `${origKey}#mirror:${m.mirror}`;
       if (originalSong._activeMirror === m.mirror || triedKeys.has(mk)) continue;
       triedKeys.add(mk);
+      try { await checkAudio(m.url, originalSong.duration); } catch { continue; }
       const freshSong = { ...originalSong, _activeMirror: m.mirror };
       return {
         url: m.url,
@@ -951,11 +1022,11 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
   };
 
   if (Array.isArray(originalSong._altSources) && originalSong._altSources.length) {
-    // Prioritize candidates from a different platform than the currently failing track
+    // Prioritize exact sameRecording & different-platform backups first
     const orderedAlts = [...originalSong._altSources].sort((a, b) => {
-      const aDiff = a.platform !== originalSong.platform ? 1 : 0;
-      const bDiff = b.platform !== originalSong.platform ? 1 : 0;
-      return bDiff - aDiff;
+      const aScore = (sameRecording(originalSong, a) ? 4 : 0) + (a.platform !== originalSong.platform ? 2 : 0);
+      const bScore = (sameRecording(originalSong, b) ? 4 : 0) + (b.platform !== originalSong.platform ? 2 : 0);
+      return bScore - aScore;
     });
     for (const alt of orderedAlts) {
       const hit = await tryCandidate(alt);
@@ -974,11 +1045,11 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
 
   let plats;
   if (isGdSong(originalSong)) {
-    plats = _hasProxy ? ['kuwo', 'myhkw:wy', 'gd:netease'] : ['gd:netease'];
+    plats = _hasProxy || !_proxyUrl ? ['kuwo', 'myhkw:wy', 'gd:netease'] : ['gd:netease'];
   } else if (originalSong.platform === 'kuwo') {
     plats = ['gd:netease', 'myhkw:wy', 'kuwo'];
   } else {
-    plats = _hasProxy ? ['gd:netease', 'kuwo'] : ['gd:netease'];
+    plats = _hasProxy || !_proxyUrl ? ['gd:netease', 'kuwo'] : ['gd:netease'];
   }
 
   const targetFullNorm = normText(originalSong.name);
@@ -991,6 +1062,7 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
         const sn = normText(s.name);
         const scn = normText(cleanTitleText(s.name));
         let score = 0;
+        if (sameRecording(originalSong, s)) score += 150;
         if (sn && sn === targetFullNorm) score += 100;
         else if (scn && targetCleanNorm && scn === targetCleanNorm) score += 85;
         else if (sn && targetCleanNorm && (sn.includes(targetCleanNorm) || targetCleanNorm.includes(sn))) score += 55;
@@ -1036,7 +1108,7 @@ export async function resolveLyric(song) {
 
   if (isGdSong(song)) {
     lrc = await fetchDirectNeteaseLyric(song);
-  } else if (_hasProxy) {
+  } else if (_hasProxy || song.platform === 'kuwo') {
     const fetchLrcOnce = async (s) => {
       const songid = s.media_id || s.id;
       const plat = s.platform === 'myhkw' || String(s.platform).startsWith('myhkw:') ? 'myhkw' : s.platform || 'kuwo';

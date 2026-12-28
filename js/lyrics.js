@@ -1,6 +1,6 @@
 // Aether Sound — LRC Synced Lyrics Parser & Engine
 
-import { formatSongFilename } from './api.js';
+import { formatSongFilename } from './api.js?v=20261228b';
 
 const TIME_TAG_RE = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 const OFFSET_RE = /\[offset:([+-]?\d+)\]/i;

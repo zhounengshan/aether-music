@@ -3,6 +3,30 @@
    Responsive Desktop Studio + Mobile Native-Feel Player
    ========================================================================== */
 
+.aether-record {
+  position:absolute; width: min(43%, 310px); aspect-ratio:1; right:-4%; top:50%;
+  transform:translateY(-45%) rotate(-18deg); border-radius:50%;
+  background: repeating-radial-gradient(circle, transparent 0 2px,#c0dcff24 2.3px 2.8px),
+    conic-gradient(from 15deg,#080f21,#426f92 12%,#101727 19%,#040915 33%,#373661 45%,#0a0e20 52%,#5a789c 63%,#12152a 70%,#060b18 86%,#27234e 94%,#080f21);
+  border:2px solid #668db3; box-shadow:0 0 0 5px #09142a,0 0 0 6px #6de2ff70,0 6px 36px #000b;
+  pointer-events:none;
+}
+.aether-record i {
+  position:absolute; inset:33%; border-radius:50%; border:3px solid #060b18;
+  background:radial-gradient(circle,#0b1021 0 6%,#dbefff 7% 8%,transparent 9%),linear-gradient(135deg,#76fff9,#5b95ff 45%,#c456e9 76%,#ff90ae);
+}
+.cyber-hero > :not(.aether-record) {position:relative}
+.cyber-hero #channelShuffle {display:inline-flex; align-items:center; gap:8px; margin-top:6px; background:#08132980}
+#channelShuffle svg {width:12px;height:12px}
+@media(max-width:600px){
+  .cyber-hero .aether-record {right:-10%;width:46%}
+  .cyber-hero h1 {max-width:65%;text-wrap:balance}
+}
+  #searchInput::-webkit-search-cancel-button { display: none; }
+  .mini-controls .icon-btn.tiny, .mini-controls .mini-play-btn { width: 42px; height: 42px; border-radius: 50%; }
+  .mini-controls .icon-btn.tiny { background: transparent; }
+  .mini-controls .icon-btn.tiny svg { width: 19px; height: 19px; }
+  .mini-player-inner .mini-controls { gap: 1px; }
 :root {
   --bg-0: #05070e;
   --bg-1: #0a0f1e;
