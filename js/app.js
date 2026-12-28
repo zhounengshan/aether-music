@@ -19,12 +19,12 @@ import {
   PLATFORMS,
   resolveLyric,
   resolvePlayUrl,
-  searchSongs,
-} from './api.js?v=20261228b';
+  createSearchPager,
+} from './api.js?v=pages3';
 import { DesktopLyricsController, hexToRgba, LYRIC_COLOR_PRESETS } from './desktop-lyrics.js';
-import { downloadLrcFile } from './lyrics.js?v=20261228b';
-import { player } from './player.js?v=20261228b';
-import { store } from './store.js?v=20261228b';
+import { downloadLrcFile } from './lyrics.js?v=pages3';
+import { player } from './player.js?v=pages3';
+import { store } from './store.js?v=pages3';
 
 let desktopLyrics = null;
 
@@ -341,6 +341,13 @@ function goBack() {
     return;
   }
 
+  const changed = prev.searchQuery !== ui.searchQuery || prev.searchPlatform !== ui.searchPlatform || prev.searchType !== ui.searchType;
+  if (changed) {
+    searchGeneration++;
+    ui.searchResults = [];
+    ui.searchLoading = ui.searchLoadingMore = false;
+    ui.searchField = '';
+  }
   ui.view = prev.view;
   ui.playlistId = prev.playlistId;
   ui.activeCategory = prev.activeCategoryId ? MUSIC_CATEGORIES.find((c) => c.id === prev.activeCategoryId) || null : null;
@@ -357,7 +364,10 @@ function goBack() {
   } else {
     $('#searchInput').value = ui.activeCategory ? '' : ui.searchQuery;
     $('#clearSearchBtn').classList.toggle('hidden', !$('#searchInput').value);
-    if (!ui.searchResults.length) fetchSearchPage(1);
+    if (!ui.searchResults.length) {
+      if (ui.searchType === 'curated' && ui.activeCategory) openCategoryChannel(ui.activeCategory.id);
+      else fetchSearchPage(1);
+    }
   }
   ui.selectedKeys.clear();
   updateNavActive();
@@ -425,6 +435,8 @@ function renderSidebar() {
 }
 
 function goHome(clearStack = false) {
+  searchGeneration++;
+  ui.searchLoading = ui.searchLoadingMore = false;
   if (clearStack) navStack.length = 0;
   else if (!isAtRootHome()) pushNavSnapshot();
   ui.activeCategory = null;
@@ -448,6 +460,8 @@ async function openCategoryChannel(catId, subQuery = null) {
   // Use curated 100–388 song playlist when opening the channel or tapping the first curated tag (0.1–0.6s!)
   const isDefaultCurated = !subQuery || subQuery === cat.subTags[0];
   if (isDefaultCurated && cat.playlistId) {
+    const generation = ++searchGeneration;
+    ui.searchLoadingMore = false;
     ui.searchPlatform = 'gd:netease';
     ui.searchType = 'curated';
     ui.searchTargetId = cat.playlistId;
@@ -467,16 +481,19 @@ async function openCategoryChannel(catId, subQuery = null) {
     }
     try {
       const res = await fetchCuratedPlaylist(cat.playlistId);
+      if (generation !== searchGeneration) return;
       ui.searchResults = res.list;
       ui.searchTotal = res.list.length;
       ui.searchHasMore = false;
       ui.searchError = '';
     } catch (err) {
+      if (generation !== searchGeneration) return;
       // Seamless fallback to keyword search if playlist mirror ever fails
       ui.searchLoading = false;
       await executeSearch(cat.query, { platform: 'auto', keepCategory: true, skipHistory: true, skipPush: true });
       return;
     } finally {
+      if (generation !== searchGeneration) return;
       ui.searchLoading = false;
       renderView();
     }
@@ -518,6 +535,8 @@ async function executeSearch(rawInput, opts = {}) {
   ui.searchType = parsedLink ? parsedLink.type : opts.type || 'search';
   ui.searchTargetId = parsedLink ? parsedLink.id : opts.id || '';
   ui.searchQuery = input;
+  ui.searchField = '';
+  $('#viewScroll').scrollTop = 0;
   ui.searchPage = 1;
   ui.searchResults = [];
   ui.searchTotal = null;
@@ -536,9 +555,24 @@ async function executeSearch(rawInput, opts = {}) {
   await fetchSearchPage(1);
 }
 
+let searchGeneration = 0;
+let nextBatch;
+function filteredResults() {
+  if (!ui.searchField || ui.searchType !== 'search') return ui.searchResults;
+  const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/\s/g,'');
+  const query = normalize(ui.searchQuery);
+  return ui.searchResults.filter(song => normalize(song[ui.searchField]).includes(query));
+}
 async function fetchSearchPage(page) {
   if (page > 1 && (ui.searchLoading || ui.searchLoadingMore || !ui.searchHasMore)) return;
-  if (page === 1) ui.searchLoading = true;
+  const generation = ++searchGeneration;
+  if (page === 1) {
+    ui.searchLoadingMore = false;
+    ui.searchStalled = false;
+    ui.retryPages = '';
+    ui.searchLoading = true;
+    if (ui.searchType === 'search') nextBatch = createSearchPager(ui.searchPlatform,ui.searchQuery);
+  }
   else ui.searchLoadingMore = true;
   renderView();
 
@@ -560,7 +594,10 @@ async function fetchSearchPage(page) {
         size: 30,
       });
     }
-    if (page === 1) {
+    if (generation !== searchGeneration) return;
+    ui.retryPages = res.retry || '';
+    ui.searchStalled = res.stalled;
+    if (page === 1 || ui.searchType === 'search') {
       ui.searchResults = res.list;
     } else {
       const seen = new Set(ui.searchResults.map((s) => getSongKey(s)));
@@ -571,7 +608,7 @@ async function fetchSearchPage(page) {
         return true;
       });
       ui.searchResults = [...ui.searchResults, ...fresh];
-      if (!fresh.length) res.hasMore = false;
+      if (!fresh.length) ui.searchStalled = true;
     }
     ui.searchTotal = res.total;
     ui.searchPage = page;
@@ -579,11 +616,14 @@ async function fetchSearchPage(page) {
     if (page === 1) ui.searchCollectionInfo = res.info;
     ui.searchError = '';
   } catch (err) {
+    if (generation !== searchGeneration) return;
+    ui.searchStalled = true;
     if (page === 1) {
       ui.searchError = err.message || '请求出错';
     }
     toast(err.message || '加载更多失败，请稍后重试', 'error');
   } finally {
+    if (generation !== searchGeneration) return;
     ui.searchLoading = false;
     ui.searchLoadingMore = false;
     renderView();
@@ -860,6 +900,7 @@ function renderDiscoverView(root) {
   }
 
   // Category Channel or Search Results View
+  const shown = filteredResults();
   const col = ui.searchCollectionInfo;
   const cat = ui.activeCategory;
   root.innerHTML = `
@@ -935,6 +976,11 @@ function renderDiscoverView(root) {
         </div>
       </div>
 
+      ${ui.searchType === 'search' ? `<div class="search-filters">
+        ${[['','全部'],['name','歌曲'],['artist','歌手'],['album_name','专辑']].map(([field,label]) =>
+          `<button class="chip-btn" data-field="${field}" aria-pressed="${(ui.searchField || '') === field}">${label}</button>`).join('')}
+        <small>${ui.searchField ? '匹配 ' + shown.length + ' 首 · ' : ''}${ui.searchTotal ? (ui.searchPlatform === 'auto' || ui.searchPlatform === 'kuwo' ? '酷我' : '音源') + '约 ' + Number(ui.searchTotal) + ' 首' : ''}</small>
+      </div>` : ''}
       ${
         ui.searchLoading
           ? `<div class="loading-spinner"></div>`
@@ -945,13 +991,15 @@ function renderDiscoverView(root) {
                 <button class="btn btn-primary" id="btnRetrySearch">重试</button>
                 <button class="btn btn-ghost" id="btnOpenSettingsErr">检查代理设置</button>
               </div>`
-            : ui.searchResults.length
+            : ui.searchResults.length || ui.searchHasMore
               ? `<div id="searchTracksMount"></div>
+                 ${!shown.length ? '<p>当前已加载的歌曲中没有匹配项。</p>' : ''}
+                 ${ui.searchStalled && ui.retryPages ? '<p>待重试：' + esc(ui.retryPages) + '</p>' : ''}
                  ${
                    ui.searchHasMore
                      ? `<div style="text-align:center;margin-top:16px">
                           <button class="btn btn-ghost" id="btnLoadMore" ${ui.searchLoadingMore ? 'disabled' : ''}>
-                            ${ui.searchLoadingMore ? '加载中...' : '加载更多歌曲'}
+                            ${ui.searchLoadingMore ? '加载中...' : ui.searchStalled && ui.retryPages ? '重试并继续加载' : '加载更多歌曲'}
                           </button>
                         </div>`
                      : ''
@@ -975,10 +1023,14 @@ function renderDiscoverView(root) {
   $('#btnOpenSettingsErr')?.addEventListener('click', () => navigate('settings'));
   $('#btnGoSettingsFromBanner')?.addEventListener('click', () => navigate('settings'));
 
+  $$('.search-filters button').forEach(button => button.onclick = () => {
+    ui.searchField = button.dataset.field;
+    renderView();
+  });
   const mount = $('#searchTracksMount');
   if (mount) {
     const limit = ui.searchType === 'curated' ? (ui.displayLimit || 50) : ui.searchResults.length;
-    const visibleSongs = ui.searchResults.slice(0, limit);
+    const visibleSongs = shown.slice(0, limit);
     mount.innerHTML = renderTrackListHTML(visibleSongs, { listContextId: 'search' });
     bindTrackListEvents(mount, visibleSongs);
     if (ui.searchType === 'curated' && ui.searchResults.length > visibleSongs.length) {
@@ -993,7 +1045,7 @@ function renderDiscoverView(root) {
     }
   }
 
-  const playable = ui.searchResults.filter((s) => s.platform !== 'quark');
+  const playable = shown.filter((s) => s.platform !== 'quark');
   $('#btnPlayAllSearch')?.addEventListener('click', () => {
     if (playable.length) player.playSong(playable[0], playable);
   });
@@ -2267,8 +2319,7 @@ function installMobileZoomLock() {
   document.addEventListener(
     'touchend',
     (e) => {
-      const tag = e.target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.target?.closest('button, a, input, textarea, select, [data-action]')) return;
       const now = Date.now();
       if (now - lastTouchEnd <= 300) {
         e.preventDefault();
@@ -2461,7 +2512,9 @@ function init() {
   sel.value = store.state.settings.platform || 'auto';
   sel.addEventListener('change', () => {
     store.updateSettings({ platform: sel.value });
-    ui.searchPlatform = sel.value;
+    if (ui.view === 'discover' && ui.searchType === 'search' && ui.searchQuery) {
+      executeSearch(ui.searchQuery,{platform:sel.value,skipPush:true,skipHistory:true});
+    }
   });
 
   // Initialize Desktop Lyrics Controller + Mobile Zoom Lock + Lyric Styling
@@ -2779,7 +2832,7 @@ function init() {
   // Smooth infinite scroll auto-pagination for search results & curated playlists (throttled)
   (() => {
     const scroller = $('#viewScroll');
-    let lastAutoLoad = 0;
+
     scroller?.addEventListener(
       'scroll',
       () => {
@@ -2797,11 +2850,7 @@ function init() {
         }
 
         if (!ui.searchHasMore || ui.searchLoading || ui.searchLoadingMore) return;
-        const now = Date.now();
-        if (now - lastAutoLoad > 1000) {
-          lastAutoLoad = now;
-          fetchSearchPage(ui.searchPage + 1);
-        }
+        if (!ui.searchStalled) fetchSearchPage(ui.searchPage + 1);
       },
       { passive: true }
     );
