@@ -1228,6 +1228,7 @@ img {
 .rail-telemetry-pills {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
 }
@@ -1241,6 +1242,7 @@ img {
   background: rgba(0, 240, 255, 0.14);
   color: var(--cyan);
   border: 1px solid rgba(0, 240, 255, 0.35);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
 }
 
 .tele-pill.muted {
@@ -1251,6 +1253,15 @@ img {
 
 .tele-pill.clickable {
   cursor: pointer;
+}
+
+.tele-pill.clickable:hover {
+  background: rgba(0, 240, 255, 0.24);
+  border-color: rgba(0, 240, 255, 0.65);
+}
+
+.tele-pill.clickable:active {
+  transform: scale(0.95);
 }
 
 .spectrum-canvas {

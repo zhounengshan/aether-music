@@ -2591,6 +2591,9 @@ function init() {
   });
 
   [$('#dockQualityBtn'), $('#immQualityBtn')].forEach((b) => b.addEventListener('click', cycleQualityQuick));
+  [$('#btnRailSwitchSource'), $('#btnImmSwitchSource')].forEach((b) =>
+    b?.addEventListener('click', () => player.switchSourceManually())
+  );
 
   $('#btnDockMute').addEventListener('click', () => player.toggleMute());
   $('#dockVolume').addEventListener('input', (e) => player.setVolume(e.target.value));

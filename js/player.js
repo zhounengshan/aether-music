@@ -22,6 +22,11 @@ export class AudioEngine extends EventTarget {
     this._triedSources = new Set();
     this._failoverAttempts = 0;
     this._activePlaybackSong = null;
+    this._rootSong = null;
+    this._expectedDuration = 0;
+    this._fallbackClip = null;
+    this._playingFallbackClip = false;
+    this._resolvingFailover = false;
 
     // Visualizer state
     this._canvases = new Set();
@@ -49,8 +54,40 @@ export class AudioEngine extends EventTarget {
       this.dispatchEvent(new Event('state'));
     });
     a.addEventListener('loadedmetadata', () => {
-      if (this.currentSong && (!this.currentSong.duration || this.currentSong.duration <= 0) && Number.isFinite(a.duration)) {
-        this.currentSong.duration = Math.floor(a.duration);
+      const actualDur = a.duration;
+      if (
+        this.currentSong &&
+        !this.currentSong.localUrl &&
+        !this._playingFallbackClip &&
+        Number.isFinite(actualDur) &&
+        actualDur > 0
+      ) {
+        const expected = this._expectedDuration || 0;
+        const isShortTrial =
+          (expected > 60 && actualDur < Math.min(60, expected * 0.45)) ||
+          (expected === 0 && actualDur <= 33);
+
+        if (isShortTrial && this._failoverAttempts < 5) {
+          if (!this._fallbackClip || actualDur > this._fallbackClip.duration) {
+            this._fallbackClip = {
+              url: a.src,
+              song: this.currentSong,
+              meta: this.currentMeta,
+              duration: actualDur,
+            };
+          }
+          a.pause();
+          this._attemptFailover(
+            this._playToken,
+            `检测到试听片段（仅 ${Math.round(actualDur)} 秒）`,
+            { skipSameSourceDowngrade: true }
+          );
+          return;
+        }
+      }
+
+      if (this.currentSong && (!this.currentSong.duration || this.currentSong.duration <= 0) && Number.isFinite(actualDur)) {
+        this.currentSong.duration = Math.floor(actualDur);
       }
       this.dispatchEvent(new Event('time'));
     });
@@ -123,6 +160,11 @@ export class AudioEngine extends EventTarget {
     this._triedSources = new Set();
     this._failoverAttempts = 0;
     this._activePlaybackSong = song;
+    this._rootSong = song;
+    this._expectedDuration = Number(song.duration) || 0;
+    this._fallbackClip = null;
+    this._playingFallbackClip = false;
+    this._resolvingFailover = false;
     this.loading = true;
     this.lyricOffset = 0;
 
@@ -163,11 +205,16 @@ export class AudioEngine extends EventTarget {
       this.currentSong = resolved.freshSong || song;
       this._activePlaybackSong = this.currentSong;
       this.currentMeta = resolved;
+      const curKey = getSongKey(this.currentSong);
+      if (curKey) this._triedSources.add(curKey);
+      if (this.currentSong._activeMirror) this._triedSources.add(`${curKey}#mirror:${this.currentSong._activeMirror}`);
+
       this._updateMediaSessionMetadata(this.currentSong);
       store.recordPlay(this.currentSong);
 
       this.audio.src = resolved.url;
       await this.audio.play();
+      if (token !== this._playToken) return;
       this.loading = false;
       this.dispatchEvent(new Event('track'));
       this.dispatchEvent(new Event('state'));
@@ -182,9 +229,55 @@ export class AudioEngine extends EventTarget {
     }
   }
 
-  async _attemptFailover(token, reason = '') {
-    if (token !== this._playToken || !this.currentSong) return;
+  async _restoreFallbackClip(token) {
+    if (!this._fallbackClip || token !== this._playToken) return false;
+    const clip = this._fallbackClip;
+    this._playingFallbackClip = true;
+    this.currentSong = clip.song;
+    this._activePlaybackSong = clip.song;
+    this.currentMeta = clip.meta;
+    this.audio.src = clip.url;
+    try {
+      await this.audio.play();
+    } catch {}
+    if (token !== this._playToken) return true;
+    this.loading = false;
+    this.dispatchEvent(new Event('track'));
+    this.dispatchEvent(new Event('state'));
+    this.dispatchEvent(
+      new CustomEvent('failover', {
+        detail: `未找到更长完整版，已为你保留当前可播片段（${Math.round(clip.duration)}秒）`,
+      })
+    );
+    return true;
+  }
+
+  async switchSourceManually() {
+    if (!this.currentSong) {
+      this.dispatchEvent(new CustomEvent('failover', { detail: '请先播放一首歌曲后再切换曲源' }));
+      return;
+    }
+    if (this.currentSong.localUrl) {
+      this.dispatchEvent(new CustomEvent('failover', { detail: '本地音频无需切换在线曲源' }));
+      return;
+    }
+    this._failoverAttempts = 0;
+    this._playingFallbackClip = false;
+    this._fallbackClip = null;
+    const cur = this._activePlaybackSong || this.currentSong;
+    const curKey = getSongKey(cur);
+    if (curKey) this._triedSources.add(curKey);
+    if (cur._activeMirror) this._triedSources.add(`${curKey}#mirror:${cur._activeMirror}`);
+    await this._attemptFailover(this._playToken, '正在切换至其他可用曲源', {
+      skipSameSourceDowngrade: true,
+      isManualSwitch: true,
+    });
+  }
+
+  async _attemptFailover(token, reason = '', opts = {}) {
+    if (token !== this._playToken || !this.currentSong || this._resolvingFailover) return;
     if (this._failoverAttempts >= 5) {
+      if (await this._restoreFallbackClip(token)) return;
       this.loading = false;
       this.dispatchEvent(new Event('state'));
       this.dispatchEvent(new CustomEvent('error', { detail: '已尝试所有可用曲源，该歌曲暂无法播放' }));
@@ -196,38 +289,91 @@ export class AudioEngine extends EventTarget {
     this.dispatchEvent(new Event('state'));
 
     // Step 1: If FLAC stream failed on current source (common on Safari/mobile), downgrade to 320K MP3 on same source first
-    if (this._failoverAttempts === 1 && this.currentMeta?.format === 'flac') {
+    if (!opts.skipSameSourceDowngrade && this._failoverAttempts === 1 && this.currentMeta?.format === 'flac') {
+      this._resolvingFailover = true;
       try {
         this.dispatchEvent(new CustomEvent('failover', { detail: '无损流暂不支持，自动切换 320K 高品质...' }));
         const resolved = await resolvePlayUrl(this._activePlaybackSong || this.currentSong, '320', true);
+        this._resolvingFailover = false;
         if (token !== this._playToken) return;
         this.currentMeta = resolved;
         this.audio.src = resolved.url;
         await this.audio.play();
+        if (token !== this._playToken) return;
         this.loading = false;
         this.dispatchEvent(new Event('track'));
         this.dispatchEvent(new Event('state'));
         return;
       } catch {
+        this._resolvingFailover = false;
         // Proceed to cross-source failover below
       }
     }
 
-    // Step 2: Cross-source automatic switch (kuwo <-> myhkw:wy <-> myhkw:kw <-> alternate edition)
+    // Step 2: Cross-source automatic switch (kuwo <-> gd:netease <-> myhkw:wy <-> alternate edition)
+    this._resolvingFailover = true;
     try {
-      this.dispatchEvent(new CustomEvent('failover', { detail: `${reason ? '当前曲源不可播，' : ''}正在自动切换可用曲源...` }));
-      const switched = await findPlayableFailover(
-        this._activePlaybackSong || this.currentSong,
-        this._triedSources,
-        store.state.settings.quality || '320'
-      );
+      const notice = opts.isManualSwitch
+        ? '正在为你切换至其他曲源...'
+        : `${reason ? `${reason}，` : ''}正在自动切换完整可用曲源...`;
+      this.dispatchEvent(new CustomEvent('failover', { detail: notice }));
+
+      const active = this._activePlaybackSong || this.currentSong;
+      const root = this._rootSong || active;
+      const mergedAlts = [];
+      const seenAltKeys = new Set();
+      for (const list of [active._altSources, root._altSources]) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const k = getSongKey(item);
+          if (k && !seenAltKeys.has(k)) {
+            seenAltKeys.add(k);
+            mergedAlts.push(item);
+          }
+        }
+      }
+      const lookupSong = {
+        ...active,
+        name: root.name || active.name,
+        artist: root.artist || active.artist,
+        album_name: root.album_name || active.album_name,
+        _altSources: mergedAlts,
+      };
+
+      let switched;
+      try {
+        switched = await findPlayableFailover(
+          lookupSong,
+          this._triedSources,
+          store.state.settings.quality || '320'
+        );
+      } catch (firstErr) {
+        // On manual switch, allow wrapping back around once all sources have been cycled
+        if (opts.isManualSwitch && this._triedSources.size > 1) {
+          this._triedSources = new Set([getSongKey(active)]);
+          if (active._activeMirror) this._triedSources.add(`${getSongKey(active)}#mirror:${active._activeMirror}`);
+          switched = await findPlayableFailover(
+            lookupSong,
+            this._triedSources,
+            store.state.settings.quality || '320'
+          );
+        } else {
+          throw firstErr;
+        }
+      }
+
+      this._resolvingFailover = false;
       if (token !== this._playToken) return;
 
       const altSong = switched.freshSong;
-      this._activePlaybackSong = altSong;
+      this._activePlaybackSong = { ...altSong, _altSources: mergedAlts };
+      if (this._expectedDuration === 0 && Number(altSong.duration) > 60) {
+        this._expectedDuration = Number(altSong.duration);
+      }
       // Preserve clean cover & metadata if original had better ones
       this.currentSong = {
         ...altSong,
+        _altSources: mergedAlts,
         pic_url: altSong.pic_url || this.currentSong.pic_url,
         album_name: altSong.album_name || this.currentSong.album_name,
       };
@@ -237,12 +383,13 @@ export class AudioEngine extends EventTarget {
 
       this.audio.src = switched.url;
       await this.audio.play();
+      if (token !== this._playToken) return;
       this.loading = false;
       this.dispatchEvent(new Event('track'));
       this.dispatchEvent(new Event('state'));
       this.dispatchEvent(
         new CustomEvent('failover', {
-          detail: `已自动切换至可用线路：${switched.sourceLabel || getSourceLabel(altSong)}`,
+          detail: `已切换至可用线路：${switched.sourceLabel || getSourceLabel(altSong)}`,
         })
       );
 
@@ -251,7 +398,9 @@ export class AudioEngine extends EventTarget {
       }
       this._loadCoverFor(this.currentSong, token);
     } catch (err) {
-      if (token !== this._playToken) return;
+      this._resolvingFailover = false;
+      if (token !== this._playToken || err?.name === 'AbortError') return;
+      if (await this._restoreFallbackClip(token)) return;
       this.loading = false;
       this.dispatchEvent(new Event('state'));
       this.dispatchEvent(new CustomEvent('error', { detail: err.message || '暂无可播放的曲源' }));

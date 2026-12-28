@@ -119,11 +119,82 @@ export function getSongKey(song) {
 function normText(s) {
   return String(s || '')
     .toLowerCase()
-    .replace(/[\(\[（【《》\]\)\-—_·\s]/g, '');
+    .replace(/[\(\[（【《》\]\)\-—_·&、,/，\\|\+\s]/g, '');
 }
 
-function dedupeKey(song) {
-  return `${normText(song.name)}::${normText(song.artist).slice(0, 12)}`;
+function cleanTitleText(name) {
+  return String(name || '')
+    .replace(/[\(\[（【].*?[\)\]）】]/g, '')
+    .replace(/\s*[-—–]\s*(dj|live|伴奏|纯音乐|完整版|remix|版).*$/i, '')
+    .trim() || String(name || '');
+}
+
+function extractArtistTokens(artist) {
+  return String(artist || '')
+    .split(/[&、,/，\\|+·\s]+/)
+    .map((t) => normText(t))
+    .filter(Boolean);
+}
+
+function artistsOverlap(a, b) {
+  const ta = extractArtistTokens(a);
+  const tb = extractArtistTokens(b);
+  if (!ta.length || !tb.length) return false;
+  return ta.some((x) =>
+    tb.some((y) => x === y || (x.length >= 2 && y.includes(x)) || (y.length >= 2 && x.includes(y)))
+  );
+}
+
+function songsLikelySame(a, b) {
+  const na = normText(a.name);
+  const nb = normText(b.name);
+  const ca = normText(cleanTitleText(a.name));
+  const cb = normText(cleanTitleText(b.name));
+  const titleMatch = Boolean(na && nb && (na === nb || (ca && cb && ca === cb)));
+  if (!titleMatch) return false;
+  if (!a.artist || !b.artist) return true;
+  return artistsOverlap(a.artist, b.artist);
+}
+
+function fuseSearchResults(primaryList = [], secondaryList = []) {
+  const fused = [];
+  const seenKeys = new Set();
+
+  for (const item of primaryList) {
+    const key = getSongKey(item);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    fused.push({
+      ...item,
+      _altSources: Array.isArray(item._altSources) ? [...item._altSources] : [],
+    });
+  }
+
+  const extras = [];
+  for (const item of secondaryList) {
+    const key = getSongKey(item);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    // Attach to an existing primary match as instant 0ms failover backup
+    const match = fused.find((existing) => songsLikelySame(existing, item));
+    if (match) {
+      if (!match._altSources.some((a) => getSongKey(a) === key)) {
+        match._altSources.push(item);
+      }
+      if (!match.pic_url && item.pic_url) match.pic_url = item.pic_url;
+      if ((!match.duration || match.duration <= 0) && item.duration > 0) match.duration = item.duration;
+      continue;
+    }
+
+    extras.push({
+      ...item,
+      _altSources: Array.isArray(item._altSources) ? [...item._altSources] : [],
+    });
+  }
+
+  // Merge unique secondary tracks right after primary tracks so user gets complete multi-source coverage
+  return [...fused, ...extras];
 }
 
 export function normalizeCover(url, hiRes = true) {
@@ -643,8 +714,9 @@ async function searchSinglePlatform({ platform, keyword, page = 1, size = 30 }) 
 }
 
 /**
- * Unified High-Speed Search:
- * - Hybrid Proxy Online: flac.music.hi.cn (2,500+ paginated FLAC tracks in ~0.8s!)
+ * Unified High-Speed Multi-Source Fused Search:
+ * - Hybrid Proxy Online: Runs Kuwo Lossless + Direct NetEase concurrently & fuses/deduplicates them,
+ *   attaching cross-platform backups to `_altSources` for instant 0ms failover!
  * - Pure Direct Mode: fast race (0.35s!) + automatic smart expansion (>30 tracks!)
  */
 export async function searchSongs({ platform = 'auto', keyword, page = 1, size = 30 }) {
@@ -658,16 +730,28 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
   if (platform !== 'auto') {
     result = await searchSinglePlatform({ platform, keyword, page, size });
   } else if (_hasProxy) {
-    // Proxy is online -> flac.music.hi.cn gives true 2,500+ lossless pagination!
-    try {
-      const kwRes = await searchSinglePlatform({ platform: 'kuwo', keyword, page, size });
-      if (kwRes.list.length) {
-        result = kwRes;
-      } else {
-        result = await searchDirectFast(keyword, page);
-      }
-    } catch {
-      result = await searchDirectFast(keyword, page);
+    // True parallel multi-source fusion: Kuwo Lossless + Direct NetEase simultaneously
+    const [kwSettled, directSettled] = await Promise.allSettled([
+      searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
+      searchDirectFast(keyword, page),
+    ]);
+    const kwRes = kwSettled.status === 'fulfilled' ? kwSettled.value : null;
+    const directRes = directSettled.status === 'fulfilled' ? directSettled.value : null;
+
+    if (kwRes?.list?.length && directRes?.list?.length) {
+      const fusedList = fuseSearchResults(kwRes.list, directRes.list);
+      result = {
+        list: fusedList,
+        total: kwRes.total ? Math.max(Number(kwRes.total) || 0, fusedList.length) : null,
+        hasMore: Boolean(kwRes.hasMore || directRes.hasMore),
+        info: null,
+      };
+    } else if (kwRes?.list?.length) {
+      result = kwRes;
+    } else if (directRes?.list?.length) {
+      result = directRes;
+    } else {
+      throw kwSettled.reason || directSettled.reason || new Error('搜索失败，请重试');
     }
   } else {
     result = await searchDirectFast(keyword, page);
@@ -825,6 +909,9 @@ export async function resolvePlayUrl(song, preferredQuality = '320', forceFresh 
 export async function findPlayableFailover(originalSong, triedKeys = new Set(), preferredQuality = '320') {
   const origKey = getSongKey(originalSong);
   triedKeys.add(origKey);
+  if (originalSong._activeMirror) {
+    triedKeys.add(`${origKey}#mirror:${originalSong._activeMirror}`);
+  }
 
   // Step 1: Try backup .cn mirrors for exact same NetEase ID (0ms!)
   if (isGdSong(originalSong)) {
@@ -845,7 +932,7 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
     }
   }
 
-  // Step 2: Pre-attached alternate sources
+  // Step 2: Pre-attached fused alternate sources (0ms cross-platform jump!)
   const tryCandidate = async (cand) => {
     const k = getSongKey(cand);
     if (triedKeys.has(k)) return null;
@@ -853,50 +940,84 @@ export async function findPlayableFailover(originalSong, triedKeys = new Set(), 
     try {
       const q = preferredQuality === 'flac' ? '320' : preferredQuality;
       const resolved = await resolvePlayUrl(cand, q, true);
-      return { ...resolved, sourceLabel: getSourceLabel(resolved.freshSong || cand) };
+      const fresh = resolved.freshSong || cand;
+      if (fresh._activeMirror) {
+        triedKeys.add(`${k}#mirror:${fresh._activeMirror}`);
+      }
+      return { ...resolved, freshSong: fresh, sourceLabel: getSourceLabel(fresh) };
     } catch {
       return null;
     }
   };
 
-  if (Array.isArray(originalSong._altSources)) {
-    for (const alt of originalSong._altSources) {
+  if (Array.isArray(originalSong._altSources) && originalSong._altSources.length) {
+    // Prioritize candidates from a different platform than the currently failing track
+    const orderedAlts = [...originalSong._altSources].sort((a, b) => {
+      const aDiff = a.platform !== originalSong.platform ? 1 : 0;
+      const bDiff = b.platform !== originalSong.platform ? 1 : 0;
+      return bDiff - aDiff;
+    });
+    for (const alt of orderedAlts) {
       const hit = await tryCandidate(alt);
       if (hit) return hit;
     }
   }
 
-  // Step 3: Cross-source lookup
-  const cleanName = String(originalSong.name || '').replace(/[\(\[（【].*?[\)\]）】]/g, '').trim() || originalSong.name;
-  const keywordFull = [cleanName, originalSong.artist].filter(Boolean).join(' ');
-  const plats = _hasProxy ? ['kuwo', 'gd:netease'] : ['gd:netease'];
+  // Step 3: Cross-source lookup — ALWAYS prioritize switching to OTHER platforms first!
+  const cleanName = cleanTitleText(originalSong.name);
+  const cleanArtist = String(originalSong.artist || '')
+    .replace(/[&、,/，\\|+]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const keywordFull = [cleanName, cleanArtist].filter(Boolean).join(' ');
+  const isDjIntent = /dj/i.test(String(originalSong.name || '')) || /dj/i.test(String(originalSong.album_name || ''));
+
+  let plats;
+  if (isGdSong(originalSong)) {
+    plats = _hasProxy ? ['kuwo', 'myhkw:wy', 'gd:netease'] : ['gd:netease'];
+  } else if (originalSong.platform === 'kuwo') {
+    plats = ['gd:netease', 'myhkw:wy', 'kuwo'];
+  } else {
+    plats = _hasProxy ? ['gd:netease', 'kuwo'] : ['gd:netease'];
+  }
+
+  const targetFullNorm = normText(originalSong.name);
+  const targetCleanNorm = normText(cleanName);
+
+  const scoreList = (list) =>
+    (list || [])
+      .filter((s) => !triedKeys.has(getSongKey(s)))
+      .map((s) => {
+        const sn = normText(s.name);
+        const scn = normText(cleanTitleText(s.name));
+        let score = 0;
+        if (sn && sn === targetFullNorm) score += 100;
+        else if (scn && targetCleanNorm && scn === targetCleanNorm) score += 85;
+        else if (sn && targetCleanNorm && (sn.includes(targetCleanNorm) || targetCleanNorm.includes(sn))) score += 55;
+
+        if (artistsOverlap(s.artist, originalSong.artist)) score += 55;
+        if (Number(s.duration) > 90) score += 15;
+        if (isDjIntent && (/dj/i.test(String(s.name || '')) || /dj/i.test(String(s.album_name || '')))) score += 12;
+        return { song: s, score };
+      })
+      .filter((x) => x.score >= 55)
+      .sort((a, b) => b.score - a.score);
 
   for (const p of plats) {
-    try {
-      const res = await searchSinglePlatform({ platform: p, keyword: keywordFull, page: 1, size: 8 });
-      const targetNameNorm = normText(cleanName);
-      const targetArtistNorm = normText(originalSong.artist);
-      const scored = res.list
-        .filter((s) => !triedKeys.has(getSongKey(s)))
-        .map((s) => {
-          const sn = normText(s.name);
-          const sa = normText(s.artist);
-          let score = 0;
-          if (sn === targetNameNorm) score += 100;
-          else if (sn.includes(targetNameNorm) || targetNameNorm.includes(sn)) score += 60;
-          if (targetArtistNorm && sa && (sa === targetArtistNorm || sa.includes(targetArtistNorm) || targetArtistNorm.includes(sa))) {
-            score += 50;
-          }
-          return { song: s, score };
-        })
-        .filter((x) => x.score >= 50)
-        .sort((a, b) => b.score - a.score);
+    const queries = [keywordFull];
+    if (cleanName && cleanName !== keywordFull) queries.push(cleanName);
 
-      for (const { song } of scored.slice(0, 3)) {
-        const hit = await tryCandidate(song);
-        if (hit) return hit;
-      }
-    } catch {}
+    for (const kw of queries) {
+      try {
+        const res = await searchSinglePlatform({ platform: p, keyword: kw, page: 1, size: 12 });
+        const scored = scoreList(res.list);
+        for (const { song } of scored.slice(0, 4)) {
+          const hit = await tryCandidate(song);
+          if (hit) return hit;
+        }
+        if (scored.length) break; // Found relevant candidates on this platform already
+      } catch {}
+    }
   }
 
   throw new Error('该歌曲暂无法播放，已尝试全部可用线路');
