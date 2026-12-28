@@ -1,6 +1,6 @@
 // Aether Sound — Reactive Persistent Store + Song Manager + GitHub Gist Cloud Sync
 
-import { getSongKey, setProxyUrl } from './api.js?v=20261228b';
+import { getSongKey, setProxyUrl } from './api.js?v=pages3';
 
 const STORAGE_KEY = 'aether_sound_state_v1';
 const GIST_FILENAME = 'aether-sound-library.json';

@@ -2957,3 +2957,6 @@ img {
     text-align: center;
   }
 }
+.search-filters {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0 16px}
+.search-filters button[aria-pressed="true"] {color:var(--cyan);border-color:var(--cyan);background:#00f0ff14}
+.search-filters small {color:var(--text-2);font-size:12px;margin-left:4px}

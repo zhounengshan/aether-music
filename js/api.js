@@ -157,46 +157,6 @@ function songsLikelySame(a, b) {
   return artistsOverlap(a.artist, b.artist);
 }
 
-function fuseSearchResults(primaryList = [], secondaryList = []) {
-  const fused = [];
-  const seenKeys = new Set();
-
-  for (const item of primaryList) {
-    const key = getSongKey(item);
-    if (!key || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    fused.push({
-      ...item,
-      _altSources: Array.isArray(item._altSources) ? [...item._altSources] : [],
-    });
-  }
-
-  const extras = [];
-  for (const item of secondaryList) {
-    const key = getSongKey(item);
-    if (!key || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-
-    // Attach to an existing primary match as instant 0ms failover backup
-    const match = fused.find((existing) => songsLikelySame(existing, item));
-    if (match) {
-      if (!match._altSources.some((a) => getSongKey(a) === key)) {
-        match._altSources.push(item);
-      }
-      if (!match.pic_url && item.pic_url) match.pic_url = item.pic_url;
-      if ((!match.duration || match.duration <= 0) && item.duration > 0) match.duration = item.duration;
-      continue;
-    }
-
-    extras.push({
-      ...item,
-      _altSources: Array.isArray(item._altSources) ? [...item._altSources] : [],
-    });
-  }
-
-  // Merge unique secondary tracks right after primary tracks so user gets complete multi-source coverage
-  return [...fused, ...extras];
-}
 
 export function normalizeCover(url, hiRes = true) {
   if (!url || typeof url !== 'string') return DEFAULT_COVER_SVG;
@@ -524,37 +484,14 @@ async function searchGd(keyword, page = 1, size = 25) {
   }
 }
 
-// Smart keyword expansion suffixes when only i-meto is alive on page 2+
-const EXPAND_SUFFIXES = ['', ' 经典', ' Live', ' 精选', ' 热门', ' 合唱', ' 伴奏'];
-
 async function searchDirectFast(keyword, page = 1) {
-  if (page === 1) {
-    // Race i-meto + healthy paginated mirrors concurrently — fastest wins in ~0.35s!
-    const racers = [searchIMeto(keyword)];
-    if (!isMirrorDead('vkeys')) racers.push(searchVkeys(keyword, 1));
-    if (!isMirrorDead('gdstudio')) racers.push(searchGd(keyword, 1, 25));
-    return Promise.any(racers);
-  }
-
-  // Page 2+: try true paginated mirrors first (if alive)
-  const pagedRacers = [];
-  if (!isMirrorDead('vkeys')) pagedRacers.push(searchVkeys(keyword, page));
-  if (!isMirrorDead('gdstudio')) pagedRacers.push(searchGd(keyword, page, 25));
-  if (pagedRacers.length) {
-    try {
-      const r = await Promise.any(pagedRacers);
-      if (r.list.length) return r;
-    } catch {}
-  }
-
-  // Fallback page expansion via i-meto related sub-queries so user STILL gets 60–150+ tracks even during peak outages!
-  const suffix = EXPAND_SUFFIXES[page - 1];
-  if (!suffix) return { list: [], total: null, hasMore: false, info: null };
-  const expanded = await searchIMeto(`${keyword}${suffix}`);
-  return {
-    ...expanded,
-    hasMore: page < EXPAND_SUFFIXES.length && expanded.list.length > 0,
-  };
+  const tasks = [searchVkeys(keyword, page), searchGd(keyword, page, 20)];
+  if (page === 1) tasks.push(searchIMeto(keyword));
+  return Promise.any(tasks.map(async task => {
+    const result = await task;
+    if (!result.list.length) throw new Error('无匹配结果');
+    return result;
+  }));
 }
 
 // --- Audio & Cover Helpers ---
@@ -681,11 +618,7 @@ async function callProxy(act, params = {}) {
       const res = await fetchFast(cloud + route + '?' + new URLSearchParams(params), {}, 5500);
       const data = await res.json();
       if (data.code === 0) return data;
-      if (act === 'search') {
-        const retry = await fetchFast(cloud + route + '?' + new URLSearchParams(params), {cache:'no-store'}, 4500);
-        const next = await retry.json();
-        if (next.code === 0 || !_autoProxyUrl) return next;
-      }
+
       if (!_autoProxyUrl) return data;
     } catch (err) { if (!_autoProxyUrl) throw err; }
   }
@@ -730,62 +663,81 @@ async function searchSinglePlatform({ platform, keyword, page = 1, size = 30 }) 
   const res = await callProxy('search', { platform, keyword, page, size });
   if (res.code !== 0) throw new Error(res.msg || '搜索失败');
   const list = enrichSongs(res.data?.list, platform);
-  const total = res.data?.total ?? list.length;
+  const total = Number(res.data?.total) || null;
   const hasMore =
     typeof res.data?.has_more === 'boolean'
       ? res.data.has_more
-      : list.length >= size && page * size < (Number(total) || Infinity);
+      : total ? page * size < total : list.length >= size;
   return { list, total, hasMore, info: null };
 }
 
-/**
- * Unified High-Speed Multi-Source Fused Search:
- * - Hybrid Proxy Online: Runs Kuwo Lossless + Direct NetEase concurrently & fuses/deduplicates them,
- *   attaching cross-platform backups to `_altSources` for instant 0ms failover!
- * - Pure Direct Mode: fast race (0.35s!) + automatic smart expansion (>30 tracks!)
- */
-export async function searchSongs({ platform = 'auto', keyword, page = 1, size = 30 }) {
-  const cacheKey = `${_hasProxy ? 'h' : 'd'}:${platform}:${keyword}:${page}`;
-  const cached = _searchMemCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < SEARCH_MEM_TTL) {
-    return cached.data;
+// Each query owns independent cursors. Only successful requests advance.
+export function createSearchPager(platform, keyword) {
+  const sources = [], results = [], ids = new Set(), groups = new Map();
+  function add(label, load) {
+    sources.push({label,load,page:1,done:false,total:null,failed:false});
   }
-
-  let result;
-  if (platform !== 'auto') {
-    result = await searchSinglePlatform({ platform, keyword, page, size });
-  } else if (_hasProxy || !_proxyUrl) {
-    // True parallel multi-source fusion: Kuwo Lossless (Aliyun / Vercel proxy) + Direct NetEase simultaneously
-    const [kwSettled, directSettled] = await Promise.allSettled([
-      searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
-      searchDirectFast(keyword, page),
-    ]);
-    const kwRes = kwSettled.status === 'fulfilled' ? kwSettled.value : null;
-    const directRes = directSettled.status === 'fulfilled' ? directSettled.value : null;
-
-    if (kwRes?.list?.length && directRes?.list?.length) {
-      const fusedList = fuseSearchResults(kwRes.list, directRes.list);
-      result = {
-        list: fusedList,
-        total: kwRes.total ? Math.max(Number(kwRes.total) || 0, fusedList.length) : null,
-        hasMore: Boolean(kwRes.hasMore || directRes.hasMore),
-        info: null,
-      };
-    } else if (kwRes?.list?.length) {
-      result = kwRes;
-    } else if (directRes?.list?.length) {
-      result = directRes;
-    } else {
-      throw kwSettled.reason || directSettled.reason || new Error('搜索失败，请重试');
+  if (platform !== 'gd:netease') {
+    const id = platform === 'auto' ? 'kuwo' : platform;
+    add(id === 'kuwo' ? '酷我' : '音源', page => searchSinglePlatform({platform:id,keyword,page,size:20}));
+  }
+  if (platform === 'auto' || platform === 'gd:netease') {
+    add('网易云', page => searchVkeys(keyword,page));
+    add('网易云备用', page => searchGd(keyword,page,20));
+    add('单页补充', async () => ({...await searchIMeto(keyword), hasMore:false}));
+  }
+  function merge(song) {
+    const key = getSongKey(song);
+    if (!song.id || ids.has(key)) return;
+    ids.add(key);
+    const group = normText(song.name) + '|' + extractArtistTokens(song.artist).sort().join('/');
+    const bucket = groups.get(group) || [];
+    const match = bucket.find(item => item.platform !== song.platform && sameRecording(item,song));
+    if (match) {
+      match._altSources.push(song);
+      if (!match.pic_url) match.pic_url = song.pic_url;
+      return;
     }
-  } else {
-    result = await searchDirectFast(keyword, page);
+    const entry = {...song,_altSources:[]};
+    bucket.push(entry);
+    groups.set(group,bucket);
+    results.push(entry);
   }
-
-  if (result?.list?.length) {
-    _searchMemCache.set(cacheKey, { ts: Date.now(), data: result });
+  async function advance(s) {
+    for (let attempt=0; attempt<3; attempt++) {
+      try {
+        const res = await s.load(s.page);
+        if (res.total) s.total = res.total;
+        if (!res.list.length && s.total > (s.page-1)*20) throw new Error('空页');
+        s.failed = false;
+        s.done = !res.hasMore;
+        s.page++;
+        return res.list;
+      } catch (error) {
+        if (attempt === 2 || /cooldown/.test(error.message)) break;
+        await new Promise(resolve => setTimeout(resolve, 300 * (attempt+1)));
+      }
+    }
+    s.failed = true;
+    return [];
   }
-  return result;
+  return async function next() {
+    const before = results.length;
+    for (let n=0; n<3; n++) {
+      const pending = sources.filter(s => !s.done && (!n || !s.failed));
+      if (!pending.length) break;
+      const batches = await Promise.all(pending.map(advance));
+      batches.flat().forEach(merge);
+      if (results.length > before) break;
+    }
+    const failed = sources.filter(s => s.failed);
+    if (!results.length && failed.length === sources.length) throw new Error('音源暂时无响应，请重试');
+    return {
+      list:results.slice(), total:sources.find(s => s.total)?.total || null,
+      hasMore:sources.some(s => !s.done), stalled:before === results.length,
+      retry:failed.map(s => s.label + '第' + s.page + '页').join('、')
+    };
+  };
 }
 
 export async function fetchCollection({ type, platform = 'kuwo', id, page = 1, size = 30 }) {
