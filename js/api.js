@@ -157,6 +157,45 @@ function songsLikelySame(a, b) {
   return artistsOverlap(a.artist, b.artist);
 }
 
+function fuseSearchResults(primaryList = [], secondaryList = []) {
+  const fused = [];
+  const seenKeys = new Set();
+
+  for (const item of primaryList) {
+    const key = getSongKey(item);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    fused.push({
+      ...item,
+      _altSources: Array.isArray(item._altSources) ? [...item._altSources] : [],
+    });
+  }
+
+  const extras = [];
+  for (const item of secondaryList) {
+    const key = getSongKey(item);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    const match = fused.find((existing) => songsLikelySame(existing, item));
+    if (match) {
+      if (!match._altSources.some((a) => getSongKey(a) === key)) {
+        match._altSources.push(item);
+      }
+      if (!match.pic_url && item.pic_url) match.pic_url = item.pic_url;
+      if ((!match.duration || match.duration <= 0) && item.duration > 0) match.duration = item.duration;
+      continue;
+    }
+
+    extras.push({
+      ...item,
+      _altSources: Array.isArray(item._altSources) ? [...item._altSources] : [],
+    });
+  }
+
+  return [...fused, ...extras];
+}
+
 
 export function normalizeCover(url, hiRes = true) {
   if (!url || typeof url !== 'string') return DEFAULT_COVER_SVG;
@@ -701,7 +740,6 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
   } else if (platform !== 'auto') {
     result = await searchSinglePlatform({ platform, keyword, page, size });
   } else if (_hasProxy || !_proxyUrl) {
-    // True parallel multi-source fusion: Kuwo Lossless (Aliyun / Vercel proxy) + Direct NetEase simultaneously
     const [kwSettled, directSettled] = await Promise.allSettled([
       searchSinglePlatform({ platform: 'kuwo', keyword, page, size }),
       searchDirectFast(keyword, page),
@@ -724,24 +762,65 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
     } else {
       throw kwSettled.reason || directSettled.reason || new Error('搜索失败，请重试');
     }
-    const entry = {...song,_altSources:[]};
+  } else {
+    result = await searchDirectFast(keyword, page);
+  }
+
+  if (result?.list?.length) {
+    _searchMemCache.set(cacheKey, { ts: Date.now(), data: result });
+  }
+  return result;
+}
+
+// Each query owns independent cursors. Only successful requests advance.
+export function createSearchPager(platform, keyword) {
+  const sources = [], results = [], ids = new Set(), groups = new Map();
+  function add(label, load) {
+    sources.push({ label, load, page: 1, done: false, total: null, failed: false });
+  }
+  if (_proxyProvider === 'desktop-domestic') {
+    add('国内直连', (page) => searchSinglePlatform({ platform, keyword, page, size: 50 }));
+  } else {
+    if (platform !== 'gd:netease') {
+      const id = platform === 'auto' ? 'kuwo' : platform;
+      add(id === 'kuwo' ? '酷我' : '音源', (page) => searchSinglePlatform({ platform: id, keyword, page, size: 20 }));
+    }
+    if (platform === 'auto' || platform === 'gd:netease') {
+      add('网易云', (page) => searchVkeys(keyword, page));
+      add('网易云备用', (page) => searchGd(keyword, page, 20));
+      add('单页补充', async () => ({ ...(await searchIMeto(keyword)), hasMore: false }));
+    }
+  }
+  function merge(song) {
+    const key = getSongKey(song);
+    if (!song.id || ids.has(key)) return;
+    ids.add(key);
+    const group = normText(song.name) + '|' + extractArtistTokens(song.artist).sort().join('/');
+    const bucket = groups.get(group) || [];
+    const match = bucket.find((item) => item.platform !== song.platform && sameRecording(item, song));
+    if (match) {
+      match._altSources.push(song);
+      if (!match.pic_url) match.pic_url = song.pic_url;
+      return;
+    }
+    const entry = { ...song, _altSources: Array.isArray(song._altSources) ? [...song._altSources] : [] };
     bucket.push(entry);
-    groups.set(group,bucket);
+    groups.set(group, bucket);
     results.push(entry);
   }
   async function advance(s) {
-    for (let attempt=0; attempt<3; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const res = await s.load(s.page);
         if (res.total) s.total = res.total;
-        if (!res.list.length && s.total > (s.page-1)*20) throw new Error('空页');
+        if (!res.list.length && s.total > (s.page - 1) * 20) throw new Error('空页');
         s.failed = false;
         s.done = !res.hasMore;
         s.page++;
         return res.list;
       } catch (error) {
         if (attempt === 2 || /cooldown/.test(error.message)) break;
-        await new Promise(resolve => setTimeout(resolve, 300 * (attempt+1)));
+        await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
       }
     }
     s.failed = true;
@@ -749,19 +828,21 @@ export async function searchSongs({ platform = 'auto', keyword, page = 1, size =
   }
   return async function next() {
     const before = results.length;
-    for (let n=0; n<3; n++) {
-      const pending = sources.filter(s => !s.done && (!n || !s.failed));
+    for (let n = 0; n < 3; n++) {
+      const pending = sources.filter((s) => !s.done && (!n || !s.failed));
       if (!pending.length) break;
       const batches = await Promise.all(pending.map(advance));
       batches.flat().forEach(merge);
       if (results.length > before) break;
     }
-    const failed = sources.filter(s => s.failed);
+    const failed = sources.filter((s) => s.failed);
     if (!results.length && failed.length === sources.length) throw new Error('音源暂时无响应，请重试');
     return {
-      list:results.slice(), total:sources.find(s => s.total)?.total || null,
-      hasMore:sources.some(s => !s.done), stalled:before === results.length,
-      retry:failed.map(s => s.label + '第' + s.page + '页').join('、')
+      list: results.slice(),
+      total: sources.find((s) => s.total)?.total || null,
+      hasMore: sources.some((s) => !s.done),
+      stalled: before === results.length,
+      retry: failed.map((s) => s.label + '第' + s.page + '页').join('、'),
     };
   };
 }

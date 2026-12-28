@@ -1,8 +1,8 @@
 // Aether Sound — Audio Engine, Media Session & Cyber Spectrum Visualizer
 
-import { findPlayableFailover, getSongKey, getSourceLabel, normalizeCover, resolveLyric, resolvePlayUrl, resolveSongCover } from './api.js?v=pages3';
-import { findActiveLyricIndex, parseLrc } from './lyrics.js?v=pages3';
-import { store } from './store.js?v=pages3';
+import { findPlayableFailover, getSongKey, getSourceLabel, normalizeCover, resolveLyric, resolvePlayUrl, resolveSongCover } from './api.js?v=20261228d';
+import { findActiveLyricIndex, parseLrc } from './lyrics.js?v=20261228d';
+import { store } from './store.js?v=20261228d';
 
 export class AudioEngine extends EventTarget {
   constructor() {

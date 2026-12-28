@@ -20,11 +20,11 @@ import {
   resolveLyric,
   resolvePlayUrl,
   createSearchPager,
-} from './api.js?v=pages3';
+} from './api.js?v=20261228d';
 import { DesktopLyricsController, hexToRgba, LYRIC_COLOR_PRESETS } from './desktop-lyrics.js';
-import { downloadLrcFile } from './lyrics.js?v=pages3';
-import { player } from './player.js?v=pages3';
-import { store } from './store.js?v=pages3';
+import { downloadLrcFile } from './lyrics.js?v=20261228d';
+import { player } from './player.js?v=20261228d';
+import { store } from './store.js?v=20261228d';
 
 let desktopLyrics = null;
 
