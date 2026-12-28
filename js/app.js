@@ -20,11 +20,11 @@ import {
   resolveLyric,
   resolvePlayUrl,
   searchSongs,
-} from './api.js';
+} from './api.js?v=audio279';
 import { DesktopLyricsController, hexToRgba, LYRIC_COLOR_PRESETS } from './desktop-lyrics.js';
-import { downloadLrcFile } from './lyrics.js';
-import { player } from './player.js';
-import { store } from './store.js';
+import { downloadLrcFile } from './lyrics.js?v=audio279';
+import { player } from './player.js?v=audio279';
+import { store } from './store.js?v=audio279';
 
 let desktopLyrics = null;
 
@@ -267,6 +267,7 @@ async function checkProxyHealth(silent = true) {
     const labelMap = {
       'direct-cors': 'DIRECT ENGINE',
       'vercel-bridge': 'HYBRID FLAC',
+      aliyun: 'ALIYUN',
       'local-python': 'LOCAL ENGINE',
       vercel: 'VERCEL EDGE',
       'cloudflare-pages': 'CF PAGES',
@@ -546,7 +547,7 @@ async function fetchSearchPage(page) {
         platform: ui.searchPlatform,
         keyword: ui.searchQuery,
         page,
-        size: 30,
+        size: 20,
       });
     } else {
       res = await fetchCollection({
@@ -676,7 +677,7 @@ function renderTrackListHTML(songs, opts = {}) {
 
 function bindTrackListEvents(container, songs, callbacks = {}) {
   container.addEventListener('click', (e) => {
-    const target = e.target.closest('[data-action]');
+    const target = (e.pointerType === 'touch' && e.target.closest('.track-main')) || e.target.closest('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
     const idx = Number(target.dataset.index);
@@ -694,6 +695,7 @@ function bindTrackListEvents(container, songs, callbacks = {}) {
 
     if (action === 'play' && song) {
       if (player.currentSong && getSongKey(player.currentSong) === getSongKey(song)) {
+        if (e.detail > 1 || player.loading) return;
         player.togglePlay();
       } else {
         player.playSong(song, songs.filter((s) => s.platform !== 'quark'));
@@ -743,26 +745,24 @@ function renderView() {
 }
 
 function renderDiscoverView(root) {
+  root.onclick = (event) => {
+    if (event.target.closest('#channelShuffle')) {
+      const category = MUSIC_CATEGORIES[Math.floor(Math.random() * MUSIC_CATEGORIES.length)];
+      openCategoryChannel(category.id);
+    }
+  };
   const hasSearched = Boolean(ui.searchQuery || ui.searchResults.length || ui.searchLoading || ui.searchError);
-  const proxyBanner =
-    ui.proxyStatus.checked && !ui.proxyStatus.ok
-      ? `<div class="deploy-tip-box">
-          <strong>⚡ 当前为纯静态托管，未检测到在线音源代理：</strong><br/>
-          点击
-          <a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fzhounengshan%2Faether-music" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-weight:700">Vercel 一键免费部署</a>
-          即可自动启用全功能无损音源，或在
-          <button class="track-link" style="color:var(--cyan);font-weight:700" id="btnGoSettingsFromBanner">设置</button>
-          中填入你的 Cloudflare Worker 代理地址。
-        </div>`
-      : '';
+  const proxyBanner = ui.proxyStatus.checked && !ui.proxyStatus.ok
+    ? '<div class="deploy-tip-box">暂时无法连接音源，请稍后重试。 <button class="track-link" id="btnGoSettingsFromBanner">检查设置</button></div>' : '';
 
   if (!hasSearched) {
     root.innerHTML = `
       ${proxyBanner}
       <section class="cyber-hero">
-        <div class="cyber-hero-kicker">随我听 · SUIWOTING // HI-RES LOSSLESS</div>
+        <div class="aether-record" aria-hidden="true"><i></i></div>
+        <div class="cyber-hero-kicker">SUIWOTING / HI-RES</div>
         <h1>随心所听，自由无损声场</h1>
-        <p>精选经典老歌、红歌、流行、DJ热曲、影视金曲与成名代表作，全端同步滚动歌词与无损下载。</p>
+        <button class="btn btn-ghost btn-sm" id="channelShuffle">随机听一个频道 ${ICONS.play}</button>
       </section>
 
       <section class="section-card">
@@ -2556,7 +2556,7 @@ function init() {
 
   // Player controls
   [$('#btnDockPlay'), $('#btnImmPlay'), $('#btnMiniPlay')].forEach((b) => b.addEventListener('click', () => player.togglePlay()));
-  [$('#btnDockPrev'), $('#btnImmPrev')].forEach((b) => b.addEventListener('click', () => player.prev()));
+  [$('#btnDockPrev'), $('#btnImmPrev'), $('#btnMiniPrev')].forEach((b) => b.addEventListener('click', () => player.prev()));
   [$('#btnDockNext'), $('#btnImmNext'), $('#btnMiniNext')].forEach((b) => b.addEventListener('click', () => player.next()));
   [$('#btnDockMode'), $('#btnImmMode')].forEach((b) =>
     b.addEventListener('click', () => {
