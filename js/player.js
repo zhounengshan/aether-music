@@ -177,14 +177,14 @@ export class AudioEngine extends EventTarget {
       }
       this._loadCoverFor(this.currentSong, token);
     } catch (err) {
-      if (token !== this._playToken) return;
+      if (token !== this._playToken || err?.name === 'AbortError') return;
       await this._attemptFailover(token, err.message || '当前音源不可用');
     }
   }
 
   async _attemptFailover(token, reason = '') {
     if (token !== this._playToken || !this.currentSong) return;
-    if (this._failoverAttempts >= 4) {
+    if (this._failoverAttempts >= 5) {
       this.loading = false;
       this.dispatchEvent(new Event('state'));
       this.dispatchEvent(new CustomEvent('error', { detail: '已尝试所有可用曲源，该歌曲暂无法播放' }));
@@ -319,7 +319,12 @@ export class AudioEngine extends EventTarget {
       return;
     }
     this.audio.play().catch((err) => {
-      this.dispatchEvent(new CustomEvent('error', { detail: `播放被浏览器阻止: ${err.message}` }));
+      if (err?.name === 'AbortError') return;
+      if (err?.name === 'NotSupportedError' && this.currentSong && !this.currentSong.localUrl) {
+        this._attemptFailover(this._playToken, '当前音频节点不可用');
+        return;
+      }
+      this.dispatchEvent(new CustomEvent('error', { detail: '请轻点播放按钮开始播放' }));
     });
   }
 
