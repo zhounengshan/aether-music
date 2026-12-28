@@ -258,8 +258,11 @@ export async function pingProxy() {
 }
 
 // --- Engine A1: Vkeys NetEase Search (.cn, <200ms, unlimited real pagination + covers!) ---
-async function searchVkeysNetease({ keyword, page = 1, size = 30 }) {
-  const qs = new URLSearchParams({ word: keyword, page: String(page), num: String(size) }).toString();
+// Note: api.vkeys.cn treats `page` as 1-based item offset (page=1 -> 0..19, page=21 -> 20..39) and caps `num` at 20!
+async function searchVkeysNetease({ keyword, page = 1, size = 20 }) {
+  const pageSize = 20;
+  const vkeysOffsetPage = (Math.max(1, Number(page)) - 1) * pageSize + 1;
+  const qs = new URLSearchParams({ word: keyword, page: String(vkeysOffsetPage), num: String(pageSize) }).toString();
   const res = await fetchRetry(`${VKEYS_NETEASE_API}?${qs}`, {}, 1, 7000);
   const json = await res.json();
   if (json.code !== 200 || !Array.isArray(json.data)) {
@@ -294,7 +297,7 @@ async function searchVkeysNetease({ keyword, page = 1, size = 30 }) {
   return {
     list,
     total: null,
-    hasMore: list.length >= Math.min(15, size),
+    hasMore: list.length >= pageSize,
     info: null,
   };
 }
