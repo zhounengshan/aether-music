@@ -6,6 +6,7 @@ import {
   DEFAULT_COVER_SVG,
   fallbackCover,
   fetchCollection,
+  fetchCuratedPlaylist,
   formatDuration,
   formatSongFilename,
   getQuarkShare,
@@ -64,73 +65,81 @@ const MUSIC_CATEGORIES = [
   {
     id: 'classic',
     title: '经典老歌',
-    kicker: 'CLASSICS',
+    kicker: 'CLASSICS · 115首',
     desc: '80/90 怀旧金曲 · 岁月留声',
+    playlistId: '988690134',
     query: '经典老歌',
-    subTags: ['经典老歌', '粤语经典', 'Beyond', '张国荣', '邓丽君', '张学友', '刘德华'],
+    subTags: ['精选歌单', '粤语经典', 'Beyond', '张国荣', '邓丽君', '张学友', '刘德华'],
     grad: 'linear-gradient(135deg, #92400e 0%, #b45309 42%, #312e81 100%)',
   },
   {
     id: 'red',
     title: '红歌精选',
-    kicker: 'ANTHEMS',
+    kicker: 'ANTHEMS · 150首',
     desc: '时代旋律 · 热血豪情传唱',
+    playlistId: '8620035436',
     query: '红歌',
-    subTags: ['红歌', '我和我的祖国', '歌唱祖国', '东方红', '军歌', '经典革命歌曲'],
+    subTags: ['精选歌单', '我和我的祖国', '歌唱祖国', '东方红', '军歌', '经典革命歌曲'],
     grad: 'linear-gradient(135deg, #991b1b 0%, #dc2626 48%, #7c2d12 100%)',
   },
   {
     id: 'pop',
     title: '流行音乐',
-    kicker: 'POP HITS',
-    desc: '华语热歌 · 人气榜单新声',
+    kicker: 'POP HITS · 200首',
+    desc: '华语热歌 · 官方人气榜单',
+    playlistId: '3778678',
     query: '流行热歌',
-    subTags: ['流行热歌', '陈奕迅', '林俊杰', '周深', '邓紫棋', '薛之谦', '五月天'],
+    subTags: ['热歌榜单', '陈奕迅', '林俊杰', '周深', '邓紫棋', '薛之谦', '五月天'],
     grad: 'linear-gradient(135deg, #0284c7 0%, #2563eb 52%, #4f46e5 100%)',
   },
   {
     id: 'dj',
     title: 'DJ 热曲',
-    kicker: 'CYBER DJ',
+    kicker: 'CYBER DJ · 110首',
     desc: '车载低音 · 劲爆电音狂欢',
+    playlistId: '12371791907',
     query: 'DJ舞曲',
-    subTags: ['DJ舞曲', '车载DJ', '电音热曲', '夜店DJ', '慢摇DJ', '凤凰传奇 DJ'],
+    subTags: ['精选歌单', '车载DJ', '电音热曲', '夜店DJ', '慢摇DJ', '凤凰传奇 DJ'],
     grad: 'linear-gradient(135deg, #7e22ce 0%, #c026d3 52%, #e11d48 100%)',
   },
   {
     id: 'ost',
     title: '影视金曲',
-    kicker: 'CINEMA OST',
+    kicker: 'CINEMA OST · 94首',
     desc: '电影剧集原声 · 听见画面',
+    playlistId: '3080778854',
     query: '影视金曲',
-    subTags: ['影视金曲', '电视剧主题曲', '电影插曲', '仙剑奇侠传', '大话西游', '古风影视'],
+    subTags: ['精选歌单', '电视剧主题曲', '电影插曲', '仙剑奇侠传', '大话西游', '古风影视'],
     grad: 'linear-gradient(135deg, #0f766e 0%, #0e7490 48%, #1e1b4b 100%)',
   },
   {
     id: 'signature',
     title: '一人一首成名曲',
-    kicker: 'LEGENDARY',
+    kicker: 'LEGENDARY · 388首',
     desc: '前奏一响封神 · 时代代表作',
+    playlistId: '83169609',
     query: '一人一首成名曲',
-    subTags: ['一人一首成名曲', '华语经典代表作', '封神金曲', 'KTV必点金曲', '刀郎', '伍佰'],
+    subTags: ['精选歌单', '华语经典代表作', '封神金曲', 'KTV必点金曲', '刀郎', '伍佰'],
     grad: 'linear-gradient(135deg, #be123c 0%, #9333ea 54%, #1d4ed8 100%)',
   },
   {
     id: 'folk',
     title: '治愈民谣',
-    kicker: 'INDIE FOLK',
+    kicker: 'INDIE FOLK · 101首',
     desc: '深夜故事 · 吉他清唱治愈',
+    playlistId: '8268089528',
     query: '民谣',
-    subTags: ['民谣', '毛不易', '赵雷', '李健', '朴树', '房东的猫'],
+    subTags: ['精选歌单', '毛不易', '赵雷', '李健', '朴树', '房东的猫'],
     grad: 'linear-gradient(135deg, #047857 0%, #0f766e 50%, #1e293b 100%)',
   },
   {
     id: 'ambient',
     title: '纯音乐 · 轻音',
-    kicker: 'HI-RES',
-    desc: '钢琴古筝 · 专注助眠无损',
+    kicker: 'HI-RES · 195首',
+    desc: '钢琴古筝 · 专注助眠轻音',
+    playlistId: '360062344',
     query: '纯音乐',
-    subTags: ['纯音乐', '钢琴曲', '班得瑞', '古筝纯音乐', '久石让', '轻音乐'],
+    subTags: ['精选歌单', '钢琴曲', '班得瑞', '古筝纯音乐', '久石让', '轻音乐'],
     grad: 'linear-gradient(135deg, #155e75 0%, #1d4ed8 55%, #312e81 100%)',
   },
 ];
@@ -257,13 +266,14 @@ async function checkProxyHealth(silent = true) {
     badge.classList.add('online');
     const labelMap = {
       'direct-cors': 'DIRECT ENGINE',
+      'vercel-bridge': 'HYBRID FLAC',
       'local-python': 'LOCAL ENGINE',
       vercel: 'VERCEL EDGE',
       'cloudflare-pages': 'CF PAGES',
       'cloudflare-worker': 'CF WORKER',
     };
     text.textContent = `${labelMap[res.provider] || 'ENGINE'} ONLINE`;
-    if (mobPill) mobPill.textContent = res.provider === 'direct-cors' ? '免代理直连在线' : '无损音源在线';
+    if (mobPill) mobPill.textContent = res.provider === 'direct-cors' ? '极速直连在线' : '无损双引擎在线';
     if (!silent) toast(`代理连接正常 (${res.provider})`, 'success');
   } else {
     badge.classList.add('offline');
@@ -431,7 +441,46 @@ async function openCategoryChannel(catId, subQuery = null) {
     pushNavSnapshot();
   }
   ui.activeCategory = cat;
-  await executeSearch(subQuery || cat.query, {
+
+  // Use curated 100–388 song playlist when opening the channel or tapping the first curated tag (0.1–0.6s!)
+  const isDefaultCurated = !subQuery || subQuery === cat.subTags[0];
+  if (isDefaultCurated && cat.playlistId) {
+    ui.searchPlatform = 'gd:netease';
+    ui.searchType = 'curated';
+    ui.searchTargetId = cat.playlistId;
+    ui.searchQuery = cat.subTags[0];
+    ui.searchPage = 1;
+    ui.searchResults = [];
+    ui.displayLimit = 50;
+    ui.searchTotal = null;
+    ui.searchHasMore = false;
+    ui.searchCollectionInfo = null;
+    ui.searchError = '';
+    ui.searchLoading = true;
+    if (ui.view !== 'discover') navigate('discover', { skipPush: true });
+    else {
+      updateBackButtons();
+      renderView();
+    }
+    try {
+      const res = await fetchCuratedPlaylist(cat.playlistId);
+      ui.searchResults = res.list;
+      ui.searchTotal = res.list.length;
+      ui.searchHasMore = false;
+      ui.searchError = '';
+    } catch (err) {
+      // Seamless fallback to keyword search if playlist mirror ever fails
+      ui.searchLoading = false;
+      await executeSearch(cat.query, { platform: 'auto', keepCategory: true, skipHistory: true, skipPush: true });
+      return;
+    } finally {
+      ui.searchLoading = false;
+      renderView();
+    }
+    return;
+  }
+
+  await executeSearch(subQuery, {
     platform: 'auto',
     keepCategory: true,
     skipHistory: true,
@@ -922,12 +971,20 @@ function renderDiscoverView(root) {
 
   const mount = $('#searchTracksMount');
   if (mount) {
-    mount.innerHTML = renderTrackListHTML(ui.searchResults, { listContextId: 'search' });
-    bindTrackListEvents(mount, ui.searchResults);
-    hydrateCoversForList(ui.searchResults, (key, url) => {
-      const img = mount.querySelector(`.track-row[data-key="${CSS.escape(key)}"] .track-cover-wrap img`);
-      if (img) img.src = url;
-    });
+    const limit = ui.searchType === 'curated' ? (ui.displayLimit || 50) : ui.searchResults.length;
+    const visibleSongs = ui.searchResults.slice(0, limit);
+    mount.innerHTML = renderTrackListHTML(visibleSongs, { listContextId: 'search' });
+    bindTrackListEvents(mount, visibleSongs);
+    if (ui.searchType === 'curated' && ui.searchResults.length > visibleSongs.length) {
+      const moreWrap = document.createElement('div');
+      moreWrap.style.cssText = 'text-align:center;margin-top:14px';
+      moreWrap.innerHTML = `<button class="btn btn-ghost" id="btnShowMoreCurated">展开更多（剩余 ${ui.searchResults.length - visibleSongs.length} 首）</button>`;
+      mount.appendChild(moreWrap);
+      moreWrap.querySelector('#btnShowMoreCurated').addEventListener('click', () => {
+        ui.displayLimit = (ui.displayLimit || 50) + 50;
+        renderView();
+      });
+    }
   }
 
   const playable = ui.searchResults.filter((s) => s.platform !== 'quark');
@@ -2710,18 +2767,29 @@ function init() {
     }
   });
 
-  // Smooth infinite scroll auto-pagination for search results (throttled)
+  // Smooth infinite scroll auto-pagination for search results & curated playlists (throttled)
   (() => {
     const scroller = $('#viewScroll');
     let lastAutoLoad = 0;
     scroller?.addEventListener(
       'scroll',
       () => {
-        if (ui.view !== 'discover' || !ui.searchResults.length || !ui.searchHasMore) return;
-        if (ui.searchLoading || ui.searchLoadingMore) return;
-        const nearBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 240;
+        if (ui.view !== 'discover' || !ui.searchResults.length) return;
+        const nearBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 260;
+        if (!nearBottom) return;
+
+        // Instant local expansion for 100–388 song curated channels (preserve exact scroll position!)
+        if (ui.searchType === 'curated' && ui.searchResults.length > (ui.displayLimit || 50)) {
+          const prevTop = scroller.scrollTop;
+          ui.displayLimit = (ui.displayLimit || 50) + 50;
+          renderView();
+          scroller.scrollTop = prevTop;
+          return;
+        }
+
+        if (!ui.searchHasMore || ui.searchLoading || ui.searchLoadingMore) return;
         const now = Date.now();
-        if (nearBottom && now - lastAutoLoad > 1200) {
+        if (now - lastAutoLoad > 1000) {
           lastAutoLoad = now;
           fetchSearchPage(ui.searchPage + 1);
         }
