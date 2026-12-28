@@ -80,7 +80,7 @@ export function getProxyEndpoint() {
     return _proxyUrl.includes('/api/proxy') ? _proxyUrl : `${_proxyUrl}`;
   }
   if (_autoProxyUrl) return _autoProxyUrl;
-  return '/api/proxy';
+  return location.hostname === 'www.wuhaoxuesheng.cn' ? DEFAULT_VERCEL_PROXY : '/api/proxy';
 }
 
 export function getProxyProvider() {
@@ -320,7 +320,7 @@ export async function pingProxy() {
   const isStaticGhPages = !_proxyUrl && typeof location !== 'undefined' && location.hostname.endsWith('.github.io');
 
   // If custom proxy or running on Vercel/Local, test local /api/proxy first
-  if (!isStaticGhPages) {
+  if (!isStaticGhPages && (_proxyUrl || location.hostname !== 'www.wuhaoxuesheng.cn')) {
     try {
       const ep = getProxyEndpoint();
       const sep = ep.includes('?') ? '&' : '?';
@@ -332,7 +332,7 @@ export async function pingProxy() {
         return { ok: true, provider: _proxyProvider, mode: 'hybrid' };
       }
     } catch {}
-  } else {
+  } else if (isStaticGhPages) {
     // On GitHub Pages: silently check if user's own Vercel proxy is reachable on current network (fast 2.2s probe!)
     // If reachable, unlocks flac.music.hi.cn (2,500+ paginated FLAC results) automatically!
     try {
@@ -676,7 +676,7 @@ async function fetchDirectNeteaseLyric(song) {
 async function callProxy(act, params = {}) {
   const endpoint = getProxyEndpoint();
   const route = {search:'search',getUrl:'url',getLyric:'lyric'}[act];
-  if (!_proxyUrl && route && params.platform === 'kuwo') {
+  if (!_proxyUrl && !_autoProxyUrl && route && params.platform === 'kuwo') {
     try {
       const res = await fetchFast(cloud + route + '?' + new URLSearchParams(params), {}, 5500);
       const data = await res.json();
