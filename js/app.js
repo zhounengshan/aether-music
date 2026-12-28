@@ -265,6 +265,7 @@ async function checkProxyHealth(silent = true) {
   if (res.ok) {
     badge.classList.add('online');
     const labelMap = {
+      'desktop-domestic': '国内极速桌面版',
       'direct-cors': 'DIRECT ENGINE',
       'vercel-bridge': 'HYBRID FLAC',
       aliyun: 'ALIYUN',
@@ -273,8 +274,9 @@ async function checkProxyHealth(silent = true) {
       'cloudflare-pages': 'CF PAGES',
       'cloudflare-worker': 'CF WORKER',
     };
-    text.textContent = `${labelMap[res.provider] || 'ENGINE'} ONLINE`;
-    if (mobPill) mobPill.textContent = res.provider === 'direct-cors' ? '极速直连在线' : '无损双引擎在线';
+    text.textContent =
+      res.provider === 'desktop-domestic' ? '国内极速直连 · 在线' : `${labelMap[res.provider] || 'ENGINE'} ONLINE`;
+    if (mobPill) mobPill.textContent = res.provider === 'desktop-domestic' ? '国内极速直连' : res.provider === 'direct-cors' ? '极速直连在线' : '无损双引擎在线';
     if (!silent) toast(`代理连接正常 (${res.provider})`, 'success');
   } else {
     badge.classList.add('offline');
@@ -547,7 +549,7 @@ async function fetchSearchPage(page) {
         platform: ui.searchPlatform,
         keyword: ui.searchQuery,
         page,
-        size: 20,
+        size: ui.proxyStatus.provider === 'desktop-domestic' ? 50 : 20,
       });
     } else {
       res = await fetchCollection({
@@ -914,7 +916,11 @@ function renderDiscoverView(root) {
           ${
             ui.searchResults.length
               ? `<span class="count-pill">${
-                  ui.searchHasMore ? `已加载 ${ui.searchResults.length} 首+` : `${ui.searchResults.length} 首`
+                  ui.searchTotal && ui.searchTotal > ui.searchResults.length
+                    ? `共 ${ui.searchTotal} 首 · 已加载 ${ui.searchResults.length} 首`
+                    : ui.searchHasMore
+                      ? `已加载 ${ui.searchResults.length} 首+`
+                      : `${ui.searchResults.length} 首`
                 }</span>`
               : ''
           }

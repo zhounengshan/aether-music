@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .vercel
 node_modules/
+desktop/dist/
+desktop/engine/web/
+desktop/engine/rsrc_windows_amd64.syso

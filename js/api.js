@@ -644,6 +644,16 @@ async function fetchDirectNeteaseLyric(song) {
     return text;
   };
 
+  // Desktop native app: direct domestic official music.163.com/api/song/lyric (~120ms!)
+  if (_proxyProvider === 'desktop-domestic') {
+    try {
+      const res = await callProxy('getLyric', { platform: 'gd:netease', songid: String(song.lyric_id || song.id) });
+      if (res.code === 0 && typeof res.data === 'string' && res.data.includes('[')) {
+        return res.data;
+      }
+    } catch {}
+  }
+
   // Race the 2 fastest .cn lyric mirrors (injahow + qijieya + metingLrcUrl) in parallel!
   const racers = [
     fetchLrcText(`${INJAHOW_METING_API}?server=netease&type=lrc&id=${id}`),
@@ -676,7 +686,7 @@ async function fetchDirectNeteaseLyric(song) {
 async function callProxy(act, params = {}) {
   const endpoint = getProxyEndpoint();
   const route = {search:'search',getUrl:'url',getLyric:'lyric'}[act];
-  if (!_proxyUrl && route && params.platform === 'kuwo') {
+  if (_proxyProvider !== 'desktop-domestic' && !_proxyUrl && route && params.platform === 'kuwo') {
     try {
       const res = await fetchFast(cloud + route + '?' + new URLSearchParams(params), {}, 5500);
       const data = await res.json();
@@ -705,7 +715,7 @@ async function callProxy(act, params = {}) {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
       body,
     },
-    7500
+    9000
   );
 
   const data = await res.json();
@@ -720,11 +730,12 @@ function enrichSongs(list, platform) {
     pic_url: normalizeCover(item.pic_url, false),
     duration: Number(item.duration) || 0,
     minfo: Array.isArray(item.minfo) ? item.minfo : [],
+    _altSources: Array.isArray(item._altSources) ? item._altSources : [],
   }));
 }
 
 async function searchSinglePlatform({ platform, keyword, page = 1, size = 30 }) {
-  if (platform.startsWith('gd:')) {
+  if (platform.startsWith('gd:') && _proxyProvider !== 'desktop-domestic') {
     return searchDirectFast(keyword, page);
   }
   const res = await callProxy('search', { platform, keyword, page, size });
@@ -740,19 +751,21 @@ async function searchSinglePlatform({ platform, keyword, page = 1, size = 30 }) 
 
 /**
  * Unified High-Speed Multi-Source Fused Search:
- * - Hybrid Proxy Online: Runs Kuwo Lossless + Direct NetEase concurrently & fuses/deduplicates them,
- *   attaching cross-platform backups to `_altSources` for instant 0ms failover!
+ * - Desktop Domestic Engine: Native Go direct Mainland China engine (Kuwo Lossless + NetEase Official CloudSearch + Kuwo Official), 50-100+ tracks/page, up to 2,500+ total!
+ * - Hybrid Proxy Online: Runs Kuwo Lossless + Direct NetEase concurrently & fuses/deduplicates them.
  * - Pure Direct Mode: fast race (0.35s!) + automatic smart expansion (>30 tracks!)
  */
 export async function searchSongs({ platform = 'auto', keyword, page = 1, size = 30 }) {
-  const cacheKey = `${_hasProxy ? 'h' : 'd'}:${platform}:${keyword}:${page}`;
+  const cacheKey = `${_proxyProvider || 'd'}:${platform}:${keyword}:${page}:${size}`;
   const cached = _searchMemCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < SEARCH_MEM_TTL) {
     return cached.data;
   }
 
   let result;
-  if (platform !== 'auto') {
+  if (_proxyProvider === 'desktop-domestic') {
+    result = await searchSinglePlatform({ platform, keyword, page, size: Math.max(size, 50) });
+  } else if (platform !== 'auto') {
     result = await searchSinglePlatform({ platform, keyword, page, size });
   } else if (_hasProxy || !_proxyUrl) {
     // True parallel multi-source fusion: Kuwo Lossless (Aliyun / Vercel proxy) + Direct NetEase simultaneously
@@ -1185,5 +1198,10 @@ export function buildProxyDownloadUrl(audioUrl, filename) {
 }
 
 export function canStreamDownloadViaProxy() {
-  return _proxyProvider === 'local-python' || _proxyProvider === 'cloudflare-pages' || _proxyProvider === 'cloudflare-worker';
+  return (
+    _proxyProvider === 'desktop-domestic' ||
+    _proxyProvider === 'local-python' ||
+    _proxyProvider === 'cloudflare-pages' ||
+    _proxyProvider === 'cloudflare-worker'
+  );
 }
